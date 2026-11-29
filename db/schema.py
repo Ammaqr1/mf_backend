@@ -186,6 +186,21 @@ class MutualFundHolding(Base):
     scheme_category: Mapped[str | None] = mapped_column(String(255), nullable=True)
     sub_scheme_category: Mapped[str | None] = mapped_column(String(255), nullable=True)
     scheme_code: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
+    benchmark: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    # 1 / 3 / 5 year closing figures for the fund and its benchmark
+    fund_1y_close: Mapped[float | None] = mapped_column(Float, nullable=True)
+    fund_3y_close: Mapped[float | None] = mapped_column(Float, nullable=True)
+    fund_5y_close: Mapped[float | None] = mapped_column(Float, nullable=True)
+    benchmark_current_close: Mapped[float | None] = mapped_column(Float, nullable=True)
+    benchmark_1y_close: Mapped[float | None] = mapped_column(Float, nullable=True)
+    benchmark_3y_close: Mapped[float | None] = mapped_column(Float, nullable=True)
+    benchmark_5y_close: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    # benchmark returns (%) as of nav_date, from AMFI performance report
+    benchmark_return_1y: Mapped[float | None] = mapped_column(Float, nullable=True)
+    benchmark_return_3y: Mapped[float | None] = mapped_column(Float, nullable=True)
+    benchmark_return_5y: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     nav_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     last_updated_nav:Mapped[datetime] = mapped_column(

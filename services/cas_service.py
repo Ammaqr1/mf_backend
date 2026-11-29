@@ -17,6 +17,7 @@ from app.db.queries.cas import (
     upsert_holding,
 )
 from app.db.schema import Document
+from app.services.benchmark_service import get_benchmark_returns
 from app.services.s3_service import download_pdf
 
 _DATE_FORMATS = ("%d-%b-%Y", "%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y")
@@ -61,25 +62,29 @@ def _scheme_values(folio, scheme) -> dict:
     unit_cost = (cost / close) if (cost is not None and close) else None
 
     # Getting nav 
-    nav_latest = get_nav_latest(scheme.amfi)
+    scheme_latest = get_scheme_details(scheme.amfi)
     scheme_category = None
     sub_scheme_category = None
+    benchmark = None
+
     nav_date = _to_date(valuation.date)
     nav = valuation.nav
     last_updated_nav = datetime.now()
-    if nav_latest:
-        split_schema = nav_latest['meta']['scheme_category'].split('-')
-        scheme_category = split_schema[0].strip()
+    if scheme_latest:
+        scheme_category = scheme_latest['category_group_clean']
         if scheme_category == "Fund of Funds Scheme (Domestic)":
             scheme_category = 'Other Scheme'
         scheme_category = scheme_category
-        sub_scheme_category = split_schema[1].strip()
+        sub_scheme_category = scheme_latest['category_sub']
 
         ## get nav data
-        nav_date = _to_date(nav_latest['data'][0]['date'])
-        nav = nav_latest['data'][0]['nav']
+        nav_date = _to_date(valuation.date)
+        nav = nav
         last_updated_nav = datetime.now()
-        
+        benchmark = (scheme_latest.get('amfi_daily') or {}).get('benchmark')
+
+    # benchmark 1/3/5y returns as of the CAS nav_date
+    bench_returns = get_benchmark_returns(benchmark, nav_date)
 
 
     return {
@@ -102,7 +107,11 @@ def _scheme_values(folio, scheme) -> dict:
         "sub_scheme_category":sub_scheme_category,
         'nav_inr': _to_float(nav),
         'nav_date': nav_date,
-        'last_updated_nav' : last_updated_nav
+        'last_updated_nav' : last_updated_nav,
+        'benchmark' : benchmark,
+        "benchmark_return_1y": bench_returns["1y"],
+        "benchmark_return_3y": bench_returns["3y"],
+        "benchmark_return_5y": bench_returns["5y"],
     }
 
 
@@ -192,3 +201,18 @@ def get_nav_latest(scheme_code : str) -> list[dict]:
     response.raise_for_status()
 
     return response.json()
+
+
+def get_scheme_details(scheme_code: str | int) -> dict:
+    """Fetch scheme details (AUM, expense ratio, managers, benchmark, ...)
+    for an AMFI scheme code from the tigzig MF API."""
+    url = f"https://api.tigzig.com/mf/v1/schemes/{scheme_code}/details"
+    headers = {"accept": "application/json"}
+
+    response = requests.get(url, headers=headers, timeout=15)
+    response.raise_for_status()
+
+    # the API wraps the payload as {"data": {...}}
+    return response.json().get("data") or {}['data']
+
+
