@@ -17,7 +17,11 @@ from app.db.queries.cas import (
     upsert_holding,
 )
 from app.db.schema import Document
-from app.services.benchmark_service import get_benchmark_returns
+from app.services.benchmark_service import (
+    get_benchmark_returns,
+    get_past_navs,
+    get_scheme_details,
+)
 from app.services.s3_service import download_pdf
 
 _DATE_FORMATS = ("%d-%b-%Y", "%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y")
@@ -86,6 +90,8 @@ def _scheme_values(folio, scheme) -> dict:
     # benchmark 1/3/5y returns as of the CAS nav_date
     bench_returns = get_benchmark_returns(benchmark, nav_date)
 
+    # fund NAV 1/3/5 years before the CAS nav_date
+    past_navs = get_past_navs(scheme.amfi, nav_date)
 
     return {
         "amc_name": folio.amc,
@@ -112,6 +118,9 @@ def _scheme_values(folio, scheme) -> dict:
         "benchmark_return_1y": bench_returns["1y"],
         "benchmark_return_3y": bench_returns["3y"],
         "benchmark_return_5y": bench_returns["5y"],
+        "fund_1y_close": past_navs["1y"],
+        "fund_3y_close": past_navs["3y"],
+        "fund_5y_close": past_navs["5y"],
     }
 
 
@@ -190,29 +199,4 @@ async def process_document(db: AsyncSession, document: Document) -> None:
         await db.rollback()
         mark_failed(document, f"Could not save statement: {exc}")
         await db.commit()
-
-
-def get_nav_latest(scheme_code : str) -> list[dict]:
-
-    url = f"https://api.mfapi.in/mf/{scheme_code}/latest"
-    headers = {"accept": "application/json"}
-
-    response = requests.get(url, headers=headers)
-    response.raise_for_status()
-
-    return response.json()
-
-
-def get_scheme_details(scheme_code: str | int) -> dict:
-    """Fetch scheme details (AUM, expense ratio, managers, benchmark, ...)
-    for an AMFI scheme code from the tigzig MF API."""
-    url = f"https://api.tigzig.com/mf/v1/schemes/{scheme_code}/details"
-    headers = {"accept": "application/json"}
-
-    response = requests.get(url, headers=headers, timeout=15)
-    response.raise_for_status()
-
-    # the API wraps the payload as {"data": {...}}
-    return response.json().get("data") or {}['data']
-
 

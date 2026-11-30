@@ -27,6 +27,13 @@ class HoldingItem(BaseModel):
     scheme_category: str | None
     sub_scheme_category: str | None
     isin: str | None
+    benchmark: str | None
+    benchmark_return_1y: float | None
+    benchmark_return_3y: float | None
+    benchmark_return_5y: float | None
+    fund_1y_close: float | None
+    fund_3y_close: float | None
+    fund_5y_close: float | None
     nav_date: datetime | None
     nav_inr: float | None
     closing_units: float | None

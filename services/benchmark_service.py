@@ -6,6 +6,7 @@ covers every scheme, so the whole report is fetched once and cached per date.
 import logging
 from datetime import datetime, timedelta
 from functools import lru_cache
+import requests
 
 import httpx
 from amfipy.fund_performance import FundPerformanceClient
@@ -87,8 +88,6 @@ def get_benchmark_returns(
             if d.weekday() >= 5:
                 continue
             table = _benchmark_returns_for(d.strftime("%d-%b-%Y"))
-            # print('the key si ', key, f'and teh empty is {empty}')
-            # print("so the table and out  is ", table[key])
             if table:
                 return table.get(key, empty)
     except Exception as exc:
@@ -96,10 +95,76 @@ def get_benchmark_returns(
     return empty
 
 
+_NAV_WINDOW_DAYS = 7  # look back this far for a trading day on/before the target
+
+
+def _years_before(d: datetime, years: int) -> datetime:
+    try:
+        return d.replace(year=d.year - years)
+    except ValueError:  # 29-Feb -> 28-Feb
+        return d.replace(year=d.year - years, day=28)
+
+
+def get_past_navs(
+    scheme_code: str | int | None, nav_date: datetime | None
+) -> dict[str, float | None]:
+    """Fund NAV 1/3/5 years before nav_date, from the tigzig NAV endpoint.
+
+    For each horizon takes the last NAV on or before the target date (within
+    a week, to skip weekends/holidays). Returns Nones if unavailable (e.g. the
+    fund is younger than the horizon); never raises."""
+    out: dict[str, float | None] = {"1y": None, "3y": None, "5y": None}
+    if not scheme_code or nav_date is None:
+        return out
+    for label, years in (("1y", 1), ("3y", 3), ("5y", 5)):
+        target = _years_before(nav_date, years)
+        try:
+            resp = requests.get(
+                "https://api.tigzig.com/mf/v1/nav",
+                params={
+                    "scheme": scheme_code,
+                    "since": (target - timedelta(days=_NAV_WINDOW_DAYS)).strftime("%Y-%m-%d"),
+                    "to": target.strftime("%Y-%m-%d"),
+                },
+                headers={"accept": "application/json"},
+                timeout=15,
+            )
+            resp.raise_for_status()
+            print('resp .json is ',resp.json())
+            rows = [
+                r for r in resp.json().get("data") or []
+                if r.get("nav") and r["nav"] > 0  # AMFI has 0.00 placeholder rows
+            ]
+
+            if rows:
+                out[label] = float(max(rows, key=lambda r: r["date"])["nav"])
+        except Exception as exc:
+            log.warning("past NAV lookup failed (%s, %s): %s", scheme_code, label, exc)
+    return out
+
+
 def clear_benchmark_cache() -> None:
     """Call once the loop over all funds is done to free the cached reports."""
     _benchmark_returns_for.cache_clear()
 
 
+
+def get_scheme_details(scheme_code: str | int) -> dict:
+    """Fetch scheme details (AUM, expense ratio, managers, benchmark, ...)
+    for an AMFI scheme code from the tigzig MF API."""
+    url = f"https://api.tigzig.com/mf/v1/schemes/{scheme_code}/details"
+    headers = {"accept": "application/json"}
+
+    response = requests.get(url, headers=headers, timeout=15)
+    response.raise_for_status()
+
+    return response.json().get("data") or {}['data']
+
+
+
+
+
 if __name__ == "__main__":
-    print(get_benchmark_returns("Domestic Prices of physical Silver", datetime(2026, 10, 23)))
+    # print(get_benchmark_returns("Domestic Prices of physical Silver", datetime(2026, 10, 23)))
+    data = get_past_navs("125354", datetime(2025,10,23))
+    print("the data is ",data)
