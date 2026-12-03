@@ -17,6 +17,7 @@ from app.db.queries.cas import (
     upsert_holding,
 )
 from app.db.schema import Document
+from app.services.ai_service import generate_user_ai_notes
 from app.services.benchmark_service import (
     get_benchmark_returns,
     get_past_navs,
@@ -181,6 +182,7 @@ async def process_document(db: AsyncSession, document: Document) -> None:
             }
             user = await get_or_create_user(db, document.credential_id, pan, profile)
 
+            user_holdings = []
             for folio in folios:
                 for scheme in folio.schemes:
                     holding = await upsert_holding(
@@ -192,6 +194,14 @@ async def process_document(db: AsyncSession, document: Document) -> None:
                         _scheme_values(folio, scheme),
                     )
                     await add_new_transactions(db, holding.id, _txn_rows(scheme))
+                    user_holdings.append(holding)
+
+            # one AI note per investor, from all their holdings; best-effort so a
+            # Groq/prompt error must not fail the import
+            try:
+                await generate_user_ai_notes(db, user, user_holdings, commit=False)
+            except Exception as exc:
+                print(f"AI notes failed for {pan}: {exc}")
 
         mark_processed(document, start, end)
         await db.commit()

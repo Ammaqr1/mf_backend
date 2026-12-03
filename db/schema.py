@@ -6,6 +6,7 @@ from sqlalchemy import (
     Float,
     Boolean,
     DateTime,
+    Text,
     UniqueConstraint,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -97,6 +98,9 @@ class User(Base):
     )
     statement_from: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     statement_to: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # advisor notes and AI-generated notes for this investor
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ai_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     deleted_at: Mapped[datetime | None] = mapped_column(
         DateTime, nullable=True, default=None
     )
@@ -312,4 +316,21 @@ class RefreshToken(Base):
         
     credential: Mapped["Credentials"] = relationship(
         back_populates="refresh_tokens",
+    )
+
+
+class Prompt(Base):
+    """One row per prompt type (unique); the prompt text is filled in from the UI."""
+
+    __tablename__ = "prompts"
+
+    id: Mapped[str] = mapped_column(
+        String(CUID_LEN), primary_key=True, default=generate_cuid
+    )
+    type: Mapped[str] = mapped_column(String(100), nullable=False, unique=True, index=True)
+    prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.now, onupdate=datetime.now
     )

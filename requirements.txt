@@ -33,3 +33,5 @@ cuid2
 boto3
 # CAS statement parsing
 casparser
+
+google-genai

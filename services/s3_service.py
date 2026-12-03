@@ -8,19 +8,23 @@ from botocore.exceptions import ClientError
 
 load_dotenv()
 
-AWS_REGION = os.getenv("AWS_REGION", "ap-south-1")
+AWS_REGION = os.getenv("AWS_REGION")
 AWS_S3_BUCKET = os.environ["AWS_S3_BUCKET"]
 
 
+print("aws region is", AWS_REGION)
 
 MAX_PDF_SIZE = 50 * 1024 * 1024  # 50 MB
 
 s3_client = boto3.client(
     "s3",
     region_name=AWS_REGION,
-    config=Config(signature_version="s3v4"),
+    endpoint_url=f"https://s3.{AWS_REGION}.amazonaws.com",
+    config=Config(
+        signature_version="s3v4",
+        s3={"addressing_style": "virtual"},
+    ),
 )
-
 
 
 def generate_upload_url(user_id: str):
@@ -42,6 +46,8 @@ def generate_upload_url(user_id: str):
         ],
         ExpiresIn=300,
     )
+
+    print("the response is", response)
 
     return {
         "document_id": document_id,

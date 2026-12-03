@@ -5,8 +5,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.dependecies import get_current_user
 from app.db.db import get_db
 from app.db.schema import MutualFundHolding, MutualFundTransaction, User
+from app.services.ai_service import generate_user_ai_notes
+from app.services.benchmark_search_service import search_and_save_benchmarks
 from app.schemas.common import Page, PageParams, make_page
-from app.schemas.users import InvestorDetail, InvestorSummary
+from app.schemas.users import (
+    InvestorDetail,
+    InvestorNotes,
+    InvestorNotesUpdate,
+    BenchmarkSearchRequest,
+    BenchmarkSearchResult,
+    InvestorSummary,
+)
 
 router = APIRouter(prefix="/users", tags=["Users"])
 
@@ -104,6 +113,73 @@ async def get_investor(
     return {
         **_summary(user, len(holdings), cost, value),
         "address": user.address,
+        "notes": user.notes,
+        "ai_notes": user.ai_notes,
         "holdings": holdings,
         "transactions": transactions,
     }
+
+
+async def _own_investor(db: AsyncSession, current_user, user_id: str) -> User:
+    conds = [User.id == user_id, User.deleted_at.is_(None)]
+    if not current_user.is_admin:
+        conds.append(User.credentials_id == str(current_user.id))
+    user = (await db.execute(select(User).where(*conds))).scalar_one_or_none()
+    if not user:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Investor not found")
+    return user
+
+
+@router.post("/{user_id}/ai-notes", response_model=InvestorNotes)
+async def generate_investor_ai_notes(
+    user_id: str,
+    current_user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Generate AI notes (2-5 bullet points) from all of the investor's holdings."""
+    user = await _own_investor(db, current_user, user_id)
+    holdings = (
+        (
+            await db.execute(
+                select(MutualFundHolding).where(MutualFundHolding.user_id == user.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    try:
+        await generate_user_ai_notes(db, user, holdings)
+    except ValueError as e:  # no prompt saved yet
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e))
+    return user
+
+
+@router.post("/{user_id}/benchmark-search", response_model=BenchmarkSearchResult)
+async def search_investor_benchmarks(
+    user_id: str,
+    body: BenchmarkSearchRequest,
+    current_user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """AI web search for the benchmark figures of the investor's holdings as of
+    `nav_date` (each holding's own NAV date if omitted); saves them on the holdings."""
+    user = await _own_investor(db, current_user, user_id)
+    try:
+        return await search_and_save_benchmarks(db, user.id, body.nav_date)
+    except ValueError as e:  # no prompt saved yet
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e))
+
+
+@router.put("/{user_id}/notes", response_model=InvestorNotes)
+async def update_investor_notes(
+    user_id: str,
+    body: InvestorNotesUpdate,
+    current_user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    user = await _own_investor(db, current_user, user_id)
+    for field, value in body.model_dump(exclude_unset=True).items():
+        setattr(user, field, value)
+    await db.commit()
+    await db.refresh(user)
+    return user

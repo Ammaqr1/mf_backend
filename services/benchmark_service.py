@@ -4,6 +4,7 @@ Uses amfipy's FundPerformanceClient (pip install amfipy). One report date
 covers every scheme, so the whole report is fetched once and cached per date.
 """
 import logging
+import time
 from datetime import datetime, timedelta
 from functools import lru_cache
 import requests
@@ -24,8 +25,8 @@ def _num(value) -> float | None:
         n = None if value is None else float(value)
     except (TypeError, ValueError):
         return None
-    if n is not None and n <= _MIN_PLAUSIBLE_RETURN:
-        return None
+    # if n is not None and n <= _MIN_PLAUSIBLE_RETURN:
+    #     return None
     return n
 
 
@@ -33,20 +34,47 @@ def _norm(name: str | None) -> str:
     return " ".join((name or "").lower().split())
 
 
+_RETRIES = 4
+_BACKOFF_SECONDS = 2.0
+
+
+def _retry(fn, *args, **kwargs):
+    """Call fn, retrying transient AMFI failures (5xx, 429, network errors)
+    with exponential backoff. 4xx (other than 429) raise immediately."""
+    for attempt in range(_RETRIES):
+        try:
+            return fn(*args, **kwargs)
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            if code < 500 and code != 429:
+                raise
+            err = exc
+        except httpx.TransportError as exc:
+            err = exc
+        if attempt == _RETRIES - 1:
+            raise err
+        delay = _BACKOFF_SECONDS * (2 ** attempt)
+        log.warning("AMFI request failed (%s); retry in %.0fs", err, delay)
+        time.sleep(delay)
+
+
 def _fetch_report(client: FundPerformanceClient, report_date: str) -> list[dict]:
     rows: list[dict] = []
-    for cat in client.filters()["investmentTypeList"]:
-        for sub in client.sub_categories(cat["id"]):
+    for cat in _retry(client.filters)["investmentTypeList"]:
+        for sub in _retry(client.sub_categories, cat["id"]):
             try:
-                rows += client.fetch(
+                rows += _retry(
+                    client.fetch,
                     maturity_type=1,
                     category=cat["id"],
                     sub_category=sub.get("id"),
                     mf_id=0,
                     report_date=report_date,
                 )
-            except httpx.HTTPStatusError:  # empty/invalid combo
-                continue
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code >= 500:
+                    raise  # AMFI down: don't cache a partial report
+                continue  # 4xx: empty/invalid combo
     return rows
 
 
@@ -82,16 +110,17 @@ def get_benchmark_returns(
     if not benchmark or nav_date is None:
         return empty
     key = _norm(benchmark)
-    try:
-        for back in range(_MAX_WALK_BACK_DAYS + 1):
-            d = nav_date - timedelta(days=back)
-            if d.weekday() >= 5:
-                continue
+    for back in range(_MAX_WALK_BACK_DAYS + 1):
+        d = nav_date - timedelta(days=back)
+        if d.weekday() >= 5:
+            continue
+        try:
             table = _benchmark_returns_for(d.strftime("%d-%b-%Y"))
-            if table:
-                return table.get(key, empty)
-    except Exception as exc:
-        log.warning("benchmark returns lookup failed: %s", exc)
+        except Exception as exc:
+            log.warning("benchmark returns lookup failed: %s", exc)
+            return empty
+        if table:
+            return table.get(key, empty)
     return empty
 
 
@@ -130,7 +159,6 @@ def get_past_navs(
                 timeout=15,
             )
             resp.raise_for_status()
-            print('resp .json is ',resp.json())
             rows = [
                 r for r in resp.json().get("data") or []
                 if r.get("nav") and r["nav"] > 0  # AMFI has 0.00 placeholder rows
@@ -165,6 +193,6 @@ def get_scheme_details(scheme_code: str | int) -> dict:
 
 
 if __name__ == "__main__":
-    # print(get_benchmark_returns("Domestic Prices of physical Silver", datetime(2026, 10, 23)))
-    data = get_past_navs("125354", datetime(2025,10,23))
-    print("the data is ",data)
+    print(get_benchmark_returns("Domestic Prices of physical Silver", datetime(2026, 10, 23)))
+    # data = get_past_navs("125354", datetime(2025,10,23))
+    # print("the data is ",data)

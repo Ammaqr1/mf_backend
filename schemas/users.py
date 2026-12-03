@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict
 
@@ -56,5 +56,36 @@ class TransactionItem(BaseModel):
 
 class InvestorDetail(InvestorSummary):
     address: str | None
+    notes: str | None
+    ai_notes: str | None
     holdings: list[HoldingItem]
     transactions: list[TransactionItem]
+
+
+class InvestorNotes(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    notes: str | None = None
+    ai_notes: str | None = None
+
+
+class InvestorNotesUpdate(BaseModel):
+    # send only the field(s) to change; omitted fields are left as they are
+    notes: str | None = None
+    ai_notes: str | None = None
+
+
+class BenchmarkSearchRequest(BaseModel):
+    nav_date: date | None = None  # omitted -> each holding's own NAV date
+
+
+class BenchmarkSearchItem(BaseModel):
+    benchmark: str
+    nav_date: date
+    saved: bool
+    error: str | None = None
+
+
+class BenchmarkSearchResult(BaseModel):
+    updated_holdings: int
+    benchmarks: list[BenchmarkSearchItem]
