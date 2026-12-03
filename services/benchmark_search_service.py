@@ -99,13 +99,16 @@ async def search_and_save_benchmarks(
             await db.execute(
                 select(MutualFundHolding).where(
                     MutualFundHolding.user_id == user_id,
-                    MutualFundHolding.benchmark.is_not(None),
+                    MutualFundHolding.benchmark_return_1y.is_(None),
+                    MutualFundHolding.benchmark_return_3y.is_(None),
+                    MutualFundHolding.benchmark_return_5y.is_(None),
                 )
             )
         )
         .scalars()
         .all()
     )
+
 
     # one search per (benchmark, date)
     groups: dict[tuple[str, date], list[MutualFundHolding]] = {}

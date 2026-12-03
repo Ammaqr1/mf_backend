@@ -7,6 +7,7 @@ from app.db.db import get_db
 from app.db.schema import MutualFundHolding, MutualFundTransaction, User
 from app.services.ai_service import generate_user_ai_notes
 from app.services.benchmark_search_service import search_and_save_benchmarks
+from app.services.benchmark_service import refresh_amfi_benchmarks
 from app.schemas.common import Page, PageParams, make_page
 from app.schemas.users import (
     InvestorDetail,
@@ -168,6 +169,17 @@ async def search_investor_benchmarks(
         return await search_and_save_benchmarks(db, user.id, body.nav_date)
     except ValueError as e:  # no prompt saved yet
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e))
+
+
+@router.post("/{user_id}/benchmark-amfi", response_model=BenchmarkSearchResult)
+async def refresh_investor_benchmarks_amfi(
+    user_id: str,
+    current_user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Update the 1/3/5y benchmark returns of every holding from the AMFI report."""
+    user = await _own_investor(db, current_user, user_id)
+    return await refresh_amfi_benchmarks(db, user.id)
 
 
 @router.put("/{user_id}/notes", response_model=InvestorNotes)
