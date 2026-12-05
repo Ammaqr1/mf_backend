@@ -334,3 +334,12 @@ class Prompt(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.now, onupdate=datetime.now
     )
+
+
+class AppSetting(Base):
+    """Global key/value switches an admin can flip (e.g. require_approval)."""
+
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    value: Mapped[str] = mapped_column(String(255), nullable=False, default="")

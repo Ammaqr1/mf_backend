@@ -1,7 +1,13 @@
+import asyncio
 from datetime import datetime
 
 from fastapi.concurrency import run_in_threadpool
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.db import SessionLocal
+from app.db.queries.cas import mark_processing
+from app.db.schema import Document
 
 from app.db.queries.documents import (
     create_document,
@@ -64,12 +70,66 @@ async def verify_upload(db: AsyncSession, credential_id: str, key: str):
     document.error_message = None
     await db.commit()
 
-    # extract data right away unless the password is known to be wrong
-    if document.password_valid is not False:
-        await process_document(db, document)
-    await db.refresh(document)
-
+    # extraction runs in the background (see run_extraction_background)
     return document
+
+
+_TASKS: dict[str, asyncio.Task] = {}
+
+
+async def run_extraction_background(document_id: str) -> None:
+    """Background task: extract with its own DB session (the request's is closed)."""
+    async with SessionLocal() as db:
+        document = (
+            await db.execute(select(Document).where(Document.id == document_id))
+        ).scalar_one_or_none()
+        if document is None:
+            return
+        try:
+            await process_document(db, document)
+        except asyncio.CancelledError:
+            await db.rollback()  # drop any half-saved investors/holdings
+            raise
+        except Exception as exc:
+            await db.rollback()
+            document.status = "failed"
+            document.error_message = f"Extraction failed: {exc}"[:500]
+            await db.commit()
+
+
+def start_extraction(document_id: str) -> None:
+    """Run extraction as a cancellable task (see cancel_extraction)."""
+    task = asyncio.create_task(run_extraction_background(document_id))
+    _TASKS[document_id] = task
+    task.add_done_callback(lambda t: _TASKS.pop(document_id, None) if _TASKS.get(document_id) is t else None)
+
+
+async def cancel_extraction(db: AsyncSession, credential_id: str, document_id: str):
+    document = await get_document_by_id(db, credential_id, document_id)
+    if document is None:
+        raise ValueError("Uploaded document not found")
+    task = _TASKS.get(document_id)
+    if task and not task.done():
+        task.cancel()
+        try:
+            await task
+        except BaseException:
+            pass
+    await db.refresh(document)
+    if document.status == "processing":
+        document.status = "verified"
+        document.error_message = None
+        await db.commit()
+        await db.refresh(document)
+    return document
+
+
+def should_extract(document: Document) -> bool:
+    return document.password_valid is not False and document.status in (
+        "verified",
+        "failed",
+        "processing",
+    )
 
 
 async def update_password(
@@ -84,10 +144,6 @@ async def update_password(
         check_pdf_password, document.s3_key, document.password
     )
     await db.commit()
-
-    # a corrected password unlocks extraction
-    if document.password_valid is not False and document.status != "processed":
-        await process_document(db, document)
     await db.refresh(document)
     return document
 
@@ -101,7 +157,9 @@ async def process_by_id(db: AsyncSession, credential_id: str, document_id: str):
     if document.status in ("pending", "processing"):
         raise ValueError("Document is not ready to process")
 
-    await process_document(db, document)
+    # flip to "processing" now so the client sees it; the work runs in background
+    mark_processing(document)
+    await db.commit()
     await db.refresh(document)
     return document
 

@@ -3,7 +3,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.endpoints.admin import require_admin
-from app.core.dependecies import get_current_user
 from app.db.db import get_db
 from app.db.schema import Prompt
 from app.schemas.prompts import PromptItem, PromptUpdate
@@ -13,7 +12,7 @@ router = APIRouter(prefix="/prompts", tags=["Prompts"])
 
 @router.get("", response_model=list[PromptItem])
 async def list_prompts(
-    _user=Depends(get_current_user),
+    _admin=Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
     """Every prompt type (one row each), with its prompt text or null."""

@@ -14,6 +14,9 @@ from app.schemas.s3 import (
 )
 from app.services.document_service import (
     process_by_id,
+    cancel_extraction,
+    start_extraction,
+    should_extract,
     start_upload,
     update_password,
     verify_upload as verify_upload_service,
@@ -40,8 +43,8 @@ async def list_my_documents(
     current_user=Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    owner = None if current_user.is_admin else str(current_user.id)
-    items, total = await list_documents_page(db, owner, params.per_page, params.offset)
+    # every signed-in user can see all documents (actions stay owner/admin only)
+    items, total = await list_documents_page(db, None, params.per_page, params.offset)
     return make_page(items, params, total)
 
 
@@ -61,7 +64,10 @@ async def verify_upload(
     db: AsyncSession = Depends(get_db),
 ):
     try:
-        return await verify_upload_service(db, str(current_user.id), payload.key)
+        document = await verify_upload_service(db, str(current_user.id), payload.key)
+        if should_extract(document):
+            start_extraction(document.id)
+        return document
     except ValueError as exc:
         msg = str(exc)
         if msg == "Invalid document ownership":
@@ -81,9 +87,13 @@ async def change_document_password(
     db: AsyncSession = Depends(get_db),
 ):
     try:
-        return await update_password(
+        document = await update_password(
             db, await _owner_id(db, current_user, document_id), document_id, payload.password
         )
+        # a corrected password unlocks extraction
+        if document.password_valid is not False and document.status != "processed":
+            start_extraction(document.id)
+        return document
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
 
@@ -95,9 +105,11 @@ async def process_document_endpoint(
     db: AsyncSession = Depends(get_db),
 ):
     try:
-        return await process_by_id(
+        document = await process_by_id(
             db, await _owner_id(db, current_user, document_id), document_id
         )
+        start_extraction(document.id)
+        return document
     except ValueError as exc:
         msg = str(exc)
         code = (
@@ -106,3 +118,17 @@ async def process_document_endpoint(
             else status.HTTP_400_BAD_REQUEST
         )
         raise HTTPException(status_code=code, detail=msg)
+
+
+@router.post("/{document_id}/cancel", response_model=DocumentResponse)
+async def cancel_extraction_endpoint(
+    document_id: str,
+    current_user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        return await cancel_extraction(
+            db, await _owner_id(db, current_user, document_id), document_id
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))

@@ -16,5 +16,7 @@ class UserResponse(BaseModel):
     email: EmailStr
     email_verified: bool
     is_admin: bool = False
+    # admin approval is switched on and this account hasn't been let in yet
+    access_pending: bool = False
 
     model_config = {"from_attributes": True}

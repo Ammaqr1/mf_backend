@@ -7,6 +7,7 @@ from schema import (
     MutualFundTransaction
 
 )
+import asyncio
 import sys
 import os
 from dotenv import load_dotenv
@@ -15,7 +16,7 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 
 
 
-def create_tables():
+async def create_tables():
     # Import models so they register on Base.metadata
     _ = (
         User,
@@ -23,19 +24,21 @@ def create_tables():
         MutualFundHolding,
         MutualFundTransaction
     )
-    Base.metadata.create_all(bind=engine)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
     print("Tables created successfully:")
     for table in Base.metadata.sorted_tables:
         print(f"  - {table.name}")
 
-def reset_tables():
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
+async def reset_tables():
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+        await conn.run_sync(Base.metadata.create_all)
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:
         if sys.argv[1] == 'reset':
-            reset_tables()
+            asyncio.run(reset_tables())
     else:
-        create_tables()
+        asyncio.run(create_tables())
         

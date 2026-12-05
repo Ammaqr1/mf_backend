@@ -5,12 +5,18 @@ from app.db.db import get_db
 from app.schemas.auth import SignupRequest, UserResponse, LoginRequest
 from app.services.auth_service import signup as signup_service, login as login_service, refresh_session, logout as logout_service
 from app.core.security import create_access_token
-from app.core.dependecies import get_current_user
+from app.core.dependecies import get_session_user, is_access_pending
 
 router = APIRouter(
     prefix="/auth",
     tags=["Authentication"],
 )
+
+
+async def _user_out(db: AsyncSession, credential) -> UserResponse:
+    out = UserResponse.model_validate(credential)
+    out.access_pending = await is_access_pending(db, credential)
+    return out
 
 
 @router.post(
@@ -89,16 +95,17 @@ async def login_endpoint(
         path="/api/v1/auth",
     )
 
-    return credential
+    return await _user_out(db, credential)
 
 @router.get(
     "/me",
     response_model=UserResponse,
 )
 async def get_me(
-    current_user = Depends(get_current_user),
+    current_user = Depends(get_session_user),
+    db: AsyncSession = Depends(get_db),
 ):
-    return current_user
+    return await _user_out(db, current_user)
 
 
 @router.post("/refresh", response_model=UserResponse)
@@ -160,7 +167,7 @@ async def refresh_endpoint(
         path="/api/v1/auth",
     )
 
-    return credential
+    return await _user_out(db, credential)
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 async def logout_endpoint(

@@ -44,8 +44,8 @@ async def list_investors(
 ):
     # admins see every investor; everyone else only their own
     conds = [User.deleted_at.is_(None)]
-    if not current_user.is_admin:
-        conds.append(User.credentials_id == str(current_user.id))
+    # if not current_user.is_admin:
+    #     conds.append(User.credentials_id == str(current_user.id))
 
     total = (
         await db.execute(select(func.count()).select_from(User).where(*conds))
@@ -77,8 +77,8 @@ async def get_investor(
     db: AsyncSession = Depends(get_db),
 ):
     conds = [User.id == user_id, User.deleted_at.is_(None)]
-    if not current_user.is_admin:
-        conds.append(User.credentials_id == str(current_user.id))
+    # if not current_user.is_admin:
+    #     conds.append(User.credentials_id == str(current_user.id))
     user = (await db.execute(select(User).where(*conds))).scalar_one_or_none()
     if not user:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Investor not found")

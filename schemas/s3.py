@@ -28,6 +28,7 @@ class DocumentResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
+    credential_id: str
     s3_key: str
     original_filename: str | None
     content_type: str
