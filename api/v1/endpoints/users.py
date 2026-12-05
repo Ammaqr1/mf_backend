@@ -6,15 +6,14 @@ from app.core.dependecies import get_current_user
 from app.db.db import get_db
 from app.db.schema import MutualFundHolding, MutualFundTransaction, User
 from app.services.ai_service import generate_user_ai_notes
-from app.services.benchmark_search_service import search_and_save_benchmarks
-from app.services.benchmark_service import refresh_amfi_benchmarks
+from app.services.benchmark_jobs import KINDS, get_job, start_job
 from app.schemas.common import Page, PageParams, make_page
 from app.schemas.users import (
     InvestorDetail,
     InvestorNotes,
     InvestorNotesUpdate,
     BenchmarkSearchRequest,
-    BenchmarkSearchResult,
+    BenchmarkJob,
     InvestorSummary,
 )
 
@@ -155,31 +154,43 @@ async def generate_investor_ai_notes(
     return user
 
 
-@router.post("/{user_id}/benchmark-search", response_model=BenchmarkSearchResult)
+@router.post("/{user_id}/benchmark-search", response_model=BenchmarkJob)
 async def search_investor_benchmarks(
     user_id: str,
     body: BenchmarkSearchRequest,
     current_user=Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """AI web search for the benchmark figures of the investor's holdings as of
-    `nav_date` (each holding's own NAV date if omitted); saves them on the holdings."""
+    """Start the AI web search for the benchmark figures of the investor's holdings
+    as of `nav_date` (each holding's own NAV date if omitted). Returns immediately;
+    poll GET /{user_id}/benchmark-status/ai."""
     user = await _own_investor(db, current_user, user_id)
-    try:
-        return await search_and_save_benchmarks(db, user.id, body.nav_date)
-    except ValueError as e:  # no prompt saved yet
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e))
+    return start_job(user.id, "ai", body.nav_date)
 
 
-@router.post("/{user_id}/benchmark-amfi", response_model=BenchmarkSearchResult)
+@router.post("/{user_id}/benchmark-amfi", response_model=BenchmarkJob)
 async def refresh_investor_benchmarks_amfi(
     user_id: str,
     current_user=Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Update the 1/3/5y benchmark returns of every holding from the AMFI report."""
+    """Start updating the 1/3/5y benchmark returns from the AMFI report. Returns
+    immediately; poll GET /{user_id}/benchmark-status/amfi."""
     user = await _own_investor(db, current_user, user_id)
-    return await refresh_amfi_benchmarks(db, user.id)
+    return start_job(user.id, "amfi")
+
+
+@router.get("/{user_id}/benchmark-status/{kind}", response_model=BenchmarkJob)
+async def benchmark_job_status(
+    user_id: str,
+    kind: str,
+    current_user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    if kind not in KINDS:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown benchmark job")
+    user = await _own_investor(db, current_user, user_id)
+    return get_job(user.id, kind)
 
 
 @router.put("/{user_id}/notes", response_model=InvestorNotes)

@@ -89,3 +89,12 @@ class BenchmarkSearchItem(BaseModel):
 class BenchmarkSearchResult(BaseModel):
     updated_holdings: int
     benchmarks: list[BenchmarkSearchItem]
+
+
+
+class BenchmarkJob(BaseModel):
+    """Background benchmark lookup: poll until status is done or error."""
+
+    status: str  # idle | running | done | error
+    result: BenchmarkSearchResult | None = None
+    error: str | None = None

@@ -17,12 +17,16 @@ async def get_or_create_user(
     pan: str | None,
     profile: dict,
 ) -> User:
-    """One user per (account, PAN). Folios without a PAN fall back to name."""
-    stmt = select(User).where(User.credentials_id == credential_id)
+    """One user per PAN, across all accounts: re-uploading the same PAN updates
+    the existing row. Folios without a PAN fall back to (account, name)."""
     if pan:
-        stmt = stmt.where(User.pan == pan)
+        stmt = select(User).where(User.pan == pan)
     else:
-        stmt = stmt.where(User.pan.is_(None), User.name == profile.get("name"))
+        stmt = select(User).where(
+            User.credentials_id == credential_id,
+            User.pan.is_(None),
+            User.name == profile.get("name"),
+        )
     user = (await db.execute(stmt)).scalars().first()
 
     if user is None:

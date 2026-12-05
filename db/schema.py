@@ -67,11 +67,7 @@ class Credentials(Base):
 
 class User(Base):
     __tablename__ = "user"
-    # one investor profile per PAN per logged-in account
-    __table_args__ = (
-        UniqueConstraint("credentials_id", "pan", name="uq_user_credential_pan"),
-    )
-
+    # one investor profile per PAN (NULL PANs are not constrained)
     id: Mapped[str] = mapped_column(
         String(CUID_LEN), primary_key=True, default=generate_cuid
     )
@@ -80,7 +76,9 @@ class User(Base):
         String(255), nullable=True, unique=False, index=True
     )
     phone_no: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    pan: Mapped[str | None] = mapped_column(String(10), nullable=True, index=True)
+    pan: Mapped[str | None] = mapped_column(
+        String(10), nullable=True, unique=True, index=True
+    )
     address: Mapped[str | None] = mapped_column(
         String(455), nullable=True, unique=False, index=True
     )
