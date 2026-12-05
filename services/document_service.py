@@ -99,9 +99,32 @@ async def run_extraction_background(document_id: str) -> None:
 
 def start_extraction(document_id: str) -> None:
     """Run extraction as a cancellable task (see cancel_extraction)."""
+    existing = _TASKS.get(document_id)
+    if existing and not existing.done():
+        return  # already running (e.g. resumed by a list call)
     task = asyncio.create_task(run_extraction_background(document_id))
     _TASKS[document_id] = task
     task.add_done_callback(lambda t: _TASKS.pop(document_id, None) if _TASKS.get(document_id) is t else None)
+
+
+async def resume_interrupted_extractions() -> int:
+    """On startup, restart documents left in "processing" by a killed server."""
+    async with SessionLocal() as db:
+        ids = (
+            await db.execute(
+                select(Document.id).where(Document.status == "processing")
+            )
+        ).scalars().all()
+    for document_id in ids:
+        start_extraction(document_id)  # no-op if a task is already running
+    return len(ids)
+
+
+def resume_if_orphaned(documents) -> None:
+    """Restart extraction for "processing" documents that have no live task."""
+    for d in documents:
+        if d.status == "processing":
+            start_extraction(d.id)
 
 
 async def cancel_extraction(db: AsyncSession, credential_id: str, document_id: str):

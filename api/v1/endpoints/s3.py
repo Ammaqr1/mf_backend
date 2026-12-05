@@ -14,6 +14,7 @@ from app.schemas.s3 import (
 )
 from app.services.document_service import (
     process_by_id,
+    resume_if_orphaned,
     cancel_extraction,
     start_extraction,
     should_extract,
@@ -45,6 +46,7 @@ async def list_my_documents(
 ):
     # every signed-in user can see all documents (actions stay owner/admin only)
     items, total = await list_documents_page(db, None, params.per_page, params.offset)
+    resume_if_orphaned(items)
     return make_page(items, params, total)
 
 

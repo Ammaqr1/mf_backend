@@ -1,4 +1,6 @@
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
+from app.services.document_service import resume_interrupted_extractions
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.csrf import csrf_protection
 from app.api.v1.router import api_router
@@ -14,9 +16,17 @@ origin = [
 ]
 
 
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    # resume extractions that were interrupted by a server restart
+    await resume_interrupted_extractions()
+    yield
+
+
 app = FastAPI(
     title="Mutual Funds API",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
