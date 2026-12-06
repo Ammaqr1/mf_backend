@@ -115,7 +115,7 @@ async def resume_interrupted_extractions() -> int:
                 select(Document.id).where(Document.status == "processing")
             )
         ).scalars().all()
-    for document_id in ids:
+    for document_id in ids:     
         start_extraction(document_id)  # no-op if a task is already running
     return len(ids)
 

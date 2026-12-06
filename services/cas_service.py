@@ -191,7 +191,9 @@ async def process_document(db: AsyncSession, document: Document) -> None:
                         folio.folio,
                         scheme.isin,
                         scheme.scheme,
-                        _scheme_values(folio, scheme),
+                        # blocking HTTP lookups (tigzig/AMFI): keep them off the
+                        # event loop or every other API request stalls
+                        await run_in_threadpool(_scheme_values, folio, scheme),
                     )
                     await add_new_transactions(db, holding.id, _txn_rows(scheme))
                     user_holdings.append(holding)

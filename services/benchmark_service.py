@@ -160,7 +160,7 @@ def get_past_navs(
                     "to": target.strftime("%Y-%m-%d"),
                 },
                 headers={"accept": "application/json"},
-                timeout=15,
+                timeout=(5, 10),
             )
             resp.raise_for_status()
             rows = [
@@ -237,10 +237,10 @@ def get_scheme_details(scheme_code: str | int) -> dict:
     url = f"https://api.tigzig.com/mf/v1/schemes/{scheme_code}/details"
     headers = {"accept": "application/json"}
 
-    response = requests.get(url, headers=headers, timeout=15)
+    response = requests.get(url, headers=headers, timeout=(5, 10))
     response.raise_for_status()
 
-    return response.json().get("data") or {}['data']
+    return response.json().get("data") or {}
 
 
 

@@ -12,7 +12,7 @@ def get_mf_search(q : str) -> list[dict]:
     params = {"q": q}
     headers = {"accept": "application/json"}
 
-    response = requests.get(url, params=params, headers=headers)
+    response = requests.get(url, params=params, headers=headers, timeout=(5, 10))
     response.raise_for_status()
 
     return response.json()
@@ -22,7 +22,7 @@ def get_nav_latest(scheme_code : str) -> list[dict]:
     url = f"https://api.mfapi.in/mf/{scheme_code}/latest"
     headers = {"accept": "application/json"}
 
-    response = requests.get(url, headers=headers)
+    response = requests.get(url, headers=headers, timeout=(5, 10))
     response.raise_for_status()
 
     return response.json()
