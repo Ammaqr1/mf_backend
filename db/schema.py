@@ -1,6 +1,7 @@
-from datetime import datetime, timezone
+from datetime import date as date_type, datetime, timezone
 
 from sqlalchemy import (
+    Date,
     String,
     BigInteger,
     Float,
@@ -327,6 +328,25 @@ class Prompt(Base):
     )
     type: Mapped[str] = mapped_column(String(100), nullable=False, unique=True, index=True)
     prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.now, onupdate=datetime.now
+    )
+
+
+class BenchmarkHistory(Base):
+    """AMFI benchmark returns for one date, stored as JSON so the server never
+    has to call AMFI (which blocks datacenter IPs) at request time."""
+
+    __tablename__ = "benchmark_history"
+
+    # date of the benchmark records
+    date: Mapped[date_type] = mapped_column(Date, primary_key=True, nullable=False)
+    # serialized JSON: {normalised benchmark name: {"1y", "3y", "5y"}}
+    benchmark_data: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # market holiday / no AMFI report for this date
+    is_holiday: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
     updated_at: Mapped[datetime] = mapped_column(

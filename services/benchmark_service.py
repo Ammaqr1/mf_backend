@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from amfipy.fund_performance import FundPerformanceClient
 
-from app.db.schema import MutualFundHolding
+# from app.db.schema import MutualFundHolding
 
 log = logging.getLogger(__name__)
 
@@ -63,7 +63,36 @@ def _retry(fn, *args, **kwargs):
         time.sleep(delay)
 
 
+_AMFI_PING_URL = "https://www.amfiindia.com/gateway/pollingsebi/api/amfi/fundperformancefilters"
+_AMFI_COOLDOWN_SECONDS = 600
+_amfi_down_until = 0.0
+
+
+def ensure_amfi_reachable() -> None:
+    """Fail in ~5s (not minutes) when AMFI can't be reached from this server.
+
+    amfipy uses a 60s timeout x 4 retries per call, so a blocked IP (AMFI drops
+    many datacenter ranges) would hang every lookup for minutes. After a failure
+    the result is remembered for a few minutes so a CAS import with many
+    schemes doesn't pay the 5s for each one."""
+    global _amfi_down_until
+    if time.monotonic() < _amfi_down_until:
+        raise RuntimeError("AMFI is unreachable from this server (blocked or down)")
+    try:
+        httpx.post(
+            _AMFI_PING_URL,
+            json={},
+            timeout=5,
+            headers={"User-Agent": "Mozilla/5.0", "Referer": "https://www.amfiindia.com/"},
+        ).raise_for_status()
+    except httpx.HTTPError as exc:
+        _amfi_down_until = time.monotonic() + _AMFI_COOLDOWN_SECONDS
+        log.warning("AMFI preflight failed: %r", exc)
+        raise RuntimeError("AMFI is unreachable from this server (blocked or down)") from exc
+
+
 def _fetch_report(client: FundPerformanceClient, report_date: str) -> list[dict]:
+    ensure_amfi_reachable()
     rows: list[dict] = []
     for cat in _retry(client.filters)["investmentTypeList"]:
         for sub in _retry(client.sub_categories, cat["id"]):
@@ -181,54 +210,56 @@ def clear_benchmark_cache() -> None:
 
 
 
-async def refresh_amfi_benchmarks(db: AsyncSession, user_id: str) -> dict:
-    """Re-run the AMFI lookup (same as the CAS import) for every holding of the
-    user and save the 1/3/5y benchmark returns. Only non-null values overwrite."""
-    holdings = (
-        (
-            await db.execute(
-                select(MutualFundHolding).where(
-                    MutualFundHolding.user_id == user_id,
-                    MutualFundHolding.benchmark.is_not(None),
-                    MutualFundHolding.nav_date.is_not(None),
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
+# async def refresh_amfi_benchmarks(db: AsyncSession, user_id: str) -> dict:
+#     """Re-run the AMFI lookup (same as the CAS import) for every holding of the
+#     user and save the 1/3/5y benchmark returns. Only non-null values overwrite."""
+#     holdings = (
+#         (
+#             await db.execute(
+#                 select(MutualFundHolding).where(
+#                     MutualFundHolding.user_id == user_id,
+#                     MutualFundHolding.benchmark.is_not(None),
+#                     MutualFundHolding.nav_date.is_not(None),
+#                 )
+#             )
+#         )
+#         .scalars()
+#         .all()
+#     )
 
-    def lookup() -> dict:
-        # blocking HTTP; one AMFI report per date is cached across holdings
-        try:
-            return {
-                h.id: get_benchmark_returns(h.benchmark, h.nav_date) for h in holdings
-            }
-        finally:
-            clear_benchmark_cache()
+#     def lookup() -> dict:
+#         # blocking HTTP; one AMFI report per date is cached across holdings
+#         # raise (-> job status "error") instead of reporting a silent "0 updated"
+#         ensure_amfi_reachable()
+#         try:
+#             return {
+#                 h.id: get_benchmark_returns(h.benchmark, h.nav_date) for h in holdings
+#             }
+#         finally:
+#             clear_benchmark_cache()
 
-    returns = await run_in_threadpool(lookup)
+#     returns = await run_in_threadpool(lookup)
 
-    updated = 0
-    report: dict[tuple, dict] = {}
-    for h in holdings:
-        r = returns[h.id]
-        saved = False
-        for k in ("1y", "3y", "5y"):
-            if r[k] is not None:
-                setattr(h, f"benchmark_return_{k}", r[k])
-                saved = True
-        updated += saved
-        d = h.nav_date.date() if isinstance(h.nav_date, datetime) else h.nav_date
-        item = report.setdefault(
-            (h.benchmark, d),
-            {"benchmark": h.benchmark, "nav_date": d, "saved": False,
-             "error": "Not in the AMFI report"},
-        )
-        if saved:
-            item["saved"], item["error"] = True, None
-    await db.commit()
-    return {"updated_holdings": updated, "benchmarks": list(report.values())}
+#     updated = 0
+#     report: dict[tuple, dict] = {}
+#     for h in holdings:
+#         r = returns[h.id]
+#         saved = False
+#         for k in ("1y", "3y", "5y"):
+#             if r[k] is not None:
+#                 setattr(h, f"benchmark_return_{k}", r[k])
+#                 saved = True
+#         updated += saved
+#         d = h.nav_date.date() if isinstance(h.nav_date, datetime) else h.nav_date
+#         item = report.setdefault(
+#             (h.benchmark, d),
+#             {"benchmark": h.benchmark, "nav_date": d, "saved": False,
+#              "error": "Not in the AMFI report"},
+#         )
+#         if saved:
+#             item["saved"], item["error"] = True, None
+#     await db.commit()
+#     return {"updated_holdings": updated, "benchmarks": list(report.values())}
 
 
 def get_scheme_details(scheme_code: str | int) -> dict:
