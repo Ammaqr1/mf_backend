@@ -92,7 +92,7 @@ def ensure_amfi_reachable() -> None:
 
 
 def _fetch_report(client: FundPerformanceClient, report_date: str) -> list[dict]:
-    ensure_amfi_reachable()
+    # ensure_amfi_reachable()
     rows: list[dict] = []
     for cat in _retry(client.filters)["investmentTypeList"]:
         for sub in _retry(client.sub_categories, cat["id"]):
@@ -126,7 +126,6 @@ def _benchmark_returns_for(report_date: str) -> dict[str, dict[str, float | None
             "5y": _num(r.get("return5YearBenchmark")),
         }
         cur = out.setdefault(key, {"1y": None, "3y": None, "5y": None})
-        # print("the curr si ", cur)
         for k, v in vals.items():  # same benchmark repeats across schemes
             if cur[k] is None:
                 cur[k] = v
