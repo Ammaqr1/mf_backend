@@ -1,6 +1,10 @@
 import os
+from pathlib import Path
+
 from dotenv import load_dotenv
-load_dotenv()
+
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+
 
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import (
@@ -11,7 +15,8 @@ from sqlalchemy.ext.asyncio import (
 
 
 DATABASE_URL = os.getenv("DATABASE_URL")
-
+if not DATABASE_URL:
+    raise RuntimeError("DATABASE_URL is missing or empty")
 
 url = make_url(DATABASE_URL)
 
