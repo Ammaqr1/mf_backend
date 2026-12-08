@@ -3,19 +3,25 @@
 Uses amfipy's FundPerformanceClient (pip install amfipy). One report date
 covers every scheme, so the whole report is fetched once and cached per date.
 """
+import ast
+import asyncio
 import logging
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from functools import lru_cache
 import requests
 
+import anyio.from_thread
 import httpx
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from amfipy.fund_performance import FundPerformanceClient
 
+from app.db.queries.documents import create_benchmark_history, get_benchmark_data
+from app.db.db import SessionLocal
 from app.db.schema import MutualFundHolding
+
 
 log = logging.getLogger(__name__)
 
@@ -61,6 +67,23 @@ def _retry(fn, *args, **kwargs):
         delay = _BACKOFF_SECONDS * (2 ** attempt)
         log.warning("AMFI request failed (%s); retry in %.0fs", err, delay)
         time.sleep(delay)
+
+
+_TIGZIG_ATTEMPTS = 3
+
+
+def _tigzig_get(url: str, **kwargs) -> dict:
+    """GET a tigzig endpoint, trying up to 3 times. Raises the last error."""
+    for attempt in range(_TIGZIG_ATTEMPTS):
+        try:
+            resp = requests.get(url, headers={"accept": "application/json"}, timeout=(5, 10), **kwargs)
+            resp.raise_for_status()
+            return resp.json()
+        except (requests.RequestException, ValueError) as exc:
+            if attempt == _TIGZIG_ATTEMPTS - 1:
+                raise
+            log.warning("tigzig %s failed (%s); attempt %d/%d", url, exc, attempt + 1, _TIGZIG_ATTEMPTS)
+            time.sleep(1.0 * (attempt + 1))
 
 
 _AMFI_PING_URL = "https://www.amfiindia.com/gateway/pollingsebi/api/amfi/fundperformancefilters"
@@ -134,6 +157,33 @@ def _benchmark_returns_for(report_date: str) -> dict[str, dict[str, float | None
     return out
 
 
+_report_cache: dict[date, dict] = {}  # parsed report per date, shared by all holdings
+
+
+def _db_call(fn, *args):
+    """Run an async DB helper from sync code. Works from the threadpool the
+    import / jobs run in (hops back onto the event loop), or standalone."""
+    try:
+        return anyio.from_thread.run(fn, *args)
+    except RuntimeError:  # not in a worker thread (e.g. __main__)
+        return asyncio.run(fn(*args))
+
+
+async def _load_saved_report(d: date) -> str | None:
+    async with SessionLocal() as db:
+        return await get_benchmark_data(db, d)
+
+
+async def _save_report(d: date, data: str) -> None:
+    async with SessionLocal() as db:
+        try:
+            await create_benchmark_history(db, d, data, False, False)
+            await db.commit()
+        except Exception as exc:  # e.g. another import saved the same date first
+            await db.rollback()
+            log.warning("could not save benchmark report for %s: %s", d, exc)
+
+
 def get_benchmark_returns(
     benchmark: str | None, nav_date: datetime | None
 ) -> dict[str, float | None]:
@@ -148,7 +198,24 @@ def get_benchmark_returns(
         if d.weekday() >= 5:
             continue
         try:
-            table = _benchmark_returns_for(d.strftime("%d-%b-%Y"))
+            print('the day here is', d.strftime("%Y-%b-%d"))
+            day = d.date()
+            if day in _report_cache:
+                table = _report_cache[day]
+            else:
+                benchmark_data = _db_call(_load_saved_report, day)
+                if benchmark_data:
+                    print("Already benchmark data is present in the database")
+                    table = ast.literal_eval(benchmark_data)
+                else:
+                    print("Benchmark data is not present in the database, fetching from AMFI")
+                    table = _benchmark_returns_for(d.strftime("%d-%b-%Y"))
+                    if table:  # empty report = holiday / not published: don't store
+                        _db_call(_save_report, day, str(table))
+                if table:
+                    if len(_report_cache) >= 8:  # keep memory bounded
+                        _report_cache.pop(next(iter(_report_cache)))
+                    _report_cache[day] = table
         except Exception as exc:
             log.warning("benchmark returns lookup failed: %s", exc)
             return empty
@@ -180,19 +247,16 @@ def get_past_navs(
     for label, years in (("1y", 1), ("3y", 3), ("5y", 5)):
         target = _years_before(nav_date, years)
         try:
-            resp = requests.get(
+            payload = _tigzig_get(
                 "https://api.tigzig.com/mf/v1/nav",
                 params={
                     "scheme": scheme_code,
                     "since": (target - timedelta(days=_NAV_WINDOW_DAYS)).strftime("%Y-%m-%d"),
                     "to": target.strftime("%Y-%m-%d"),
                 },
-                headers={"accept": "application/json"},
-                timeout=(5, 10),
             )
-            resp.raise_for_status()
             rows = [
-                r for r in resp.json().get("data") or []
+                r for r in payload.get("data") or []
                 if r.get("nav") and r["nav"] > 0  # AMFI has 0.00 placeholder rows
             ]
 
@@ -206,6 +270,7 @@ def get_past_navs(
 def clear_benchmark_cache() -> None:
     """Call once the loop over all funds is done to free the cached reports."""
     _benchmark_returns_for.cache_clear()
+    _report_cache.clear()
 
 
 
@@ -263,17 +328,82 @@ async def refresh_amfi_benchmarks(db: AsyncSession, user_id: str) -> dict:
 
 def get_scheme_details(scheme_code: str | int) -> dict:
     """Fetch scheme details (AUM, expense ratio, managers, benchmark, ...)
-    for an AMFI scheme code from the tigzig MF API."""
-    url = f"https://api.tigzig.com/mf/v1/schemes/{scheme_code}/details"
-    headers = {"accept": "application/json"}
+    for an AMFI scheme code from the tigzig MF API. Retried 3 times; if it
+    still fails returns {} so the holding is saved without it (use the
+    "Retry NAV data" button later)."""
+    try:
+        payload = _tigzig_get(f"https://api.tigzig.com/mf/v1/schemes/{scheme_code}/details")
+    except Exception as exc:
+        log.warning("scheme details failed after retries (%s): %s", scheme_code, exc)
+        return {}
+    return payload.get("data") or {}
 
-    response = requests.get(url, headers=headers, timeout=(5, 10))
-    response.raise_for_status()
 
-    return response.json().get("data") or {}
+async def refresh_nav_data(db: AsyncSession, user_id: str) -> dict:
+    """Retry the data fetches of the CAS import for every holding of the user:
+    scheme details (category, benchmark, NAV), past 1/3/5y NAVs, then the AMFI
+    benchmark returns. Only non-null values overwrite what is saved."""
+    holdings = (
+        (await db.execute(select(MutualFundHolding).where(MutualFundHolding.user_id == user_id)))
+        .scalars()
+        .all()
+    )
 
+    def lookup() -> dict:
+        out = {}
+        for h in holdings:
+            if not h.scheme_code:
+                continue
+            details = get_scheme_details(h.scheme_code)
+            nav_date = h.nav_date
+            navs = get_past_navs(h.scheme_code, nav_date)
+            out[h.id] = (details, navs)
+        return out
 
+    fetched = await run_in_threadpool(lookup)
 
+    updated = 0
+    report = []
+    for h in holdings:
+        if h.id not in fetched:
+            continue
+        details, navs = fetched[h.id]
+        saved = False
+        if details:
+            category = details.get("category_group_clean")
+            if category == "Fund of Funds Scheme (Domestic)":
+                category = "Other Scheme"
+            for field, value in (
+                ("scheme_category", category),
+                ("sub_scheme_category", details.get("category_sub")),
+                ("benchmark", (details.get("amfi_daily") or {}).get("benchmark")),
+            ):
+                if value:
+                    setattr(h, field, value)
+                    saved = True
+        for k, v in navs.items():
+            if v is not None:
+                setattr(h, f"fund_{k}_close", v)
+                saved = True
+        updated += saved
+        if not saved:
+            report.append({
+                "benchmark": h.scheme_name or str(h.scheme_code),
+                "nav_date": (h.nav_date.date() if h.nav_date else date.today()),
+                "saved": False,
+                "error": "Could not fetch NAV data after 3 attempts",
+            })
+    await db.commit()
+
+    # benchmark names may have just been filled in: fetch their returns too
+    try:
+        bench = await refresh_amfi_benchmarks(db, user_id)
+        report += [b for b in bench["benchmarks"] if not b["saved"]]
+        updated = max(updated, bench["updated_holdings"])
+    except Exception as exc:
+        report.append({"benchmark": "AMFI benchmark returns", "nav_date": date.today(),
+                       "saved": False, "error": str(exc)})
+    return {"updated_holdings": updated, "benchmarks": report}
 
 
 if __name__ == "__main__":

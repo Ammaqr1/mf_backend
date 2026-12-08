@@ -44,8 +44,9 @@ async def list_my_documents(
     current_user=Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    # every signed-in user can see all documents (actions stay owner/admin only)
-    items, total = await list_documents_page(db, None, params.per_page, params.offset)
+    # admins see every document; everyone else only their own uploads
+    owner = None if current_user.is_admin else str(current_user.id)
+    items, total = await list_documents_page(db, owner, params.per_page, params.offset)
     resume_if_orphaned(items)
     return make_page(items, params, total)
 

@@ -346,7 +346,9 @@ class BenchmarkHistory(Base):
     # serialized JSON: {normalised benchmark name: {"1y", "3y", "5y"}}
     benchmark_data: Mapped[str | None] = mapped_column(Text, nullable=True)
     # market holiday / no AMFI report for this date
-    is_holiday: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_holiday: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)                
+    is_error: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)                
+
 
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
     updated_at: Mapped[datetime] = mapped_column(

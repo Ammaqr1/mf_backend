@@ -1,7 +1,9 @@
+import datetime
+
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.schema import Document
+from app.db.schema import BenchmarkHistory, Document
 
 
 async def create_document(
@@ -100,3 +102,23 @@ async def list_documents(
     )
     result = await db.execute(stmt)
     return list(result.scalars().all())
+
+
+async def get_benchmark_data(db: AsyncSession, date: datetime.date) -> str | None:
+    """Return the benchmark data for the given date, or None if not found."""
+    result = await db.execute(
+        select(BenchmarkHistory.benchmark_data).where(
+            BenchmarkHistory.date == date,BenchmarkHistory.is_error == False, BenchmarkHistory.is_holiday == False)
+        )
+    
+    return result.scalar_one_or_none()
+
+async def create_benchmark_history(db : AsyncSession, date : datetime, benchmark_data : str , is_holiday : bool, is_error : bool) -> None:
+    benchmark_history = BenchmarkHistory(
+        date = date,
+        benchmark_data = benchmark_data,
+        is_holiday = is_holiday,
+        is_error = is_error
+    )
+    db.add(benchmark_history)
+    await db.flush()

@@ -165,16 +165,20 @@ async def process_document(db: AsyncSession, document: Document) -> None:
         start, end = _to_date(period.from_), _to_date(period.to)
 
         # group folios by PAN -> one user each
+        # some folios have no PAN: use the investor's phone number instead
+        phone = _to_phone(info.mobile)
+        fallback = str(phone) if phone else None
         by_pan: dict[str | None, list] = {}
         for folio in data.folios:
-            by_pan.setdefault(folio.PAN, []).append(folio)
+            key = (folio.PAN or "").strip() or fallback
+            by_pan.setdefault(key, []).append(folio)
   
 
         for pan, folios in by_pan.items():
             profile = {
                 "name": folios[0].name or info.name,
                 "email": info.email,
-                "phone_no": _to_phone(info.mobile),
+                "phone_no": phone,
                 "address": info.address,
                 "statement_from": start,
                 "statement_to": end,

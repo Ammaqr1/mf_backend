@@ -180,6 +180,18 @@ async def refresh_investor_benchmarks_amfi(
     return start_job(user.id, "amfi")
 
 
+@router.post("/{user_id}/nav-refresh", response_model=BenchmarkJob)
+async def refresh_investor_nav_data(
+    user_id: str,
+    current_user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Retry fetching scheme details, past NAVs and benchmark returns. Poll
+    GET /{user_id}/benchmark-status/nav."""
+    user = await _own_investor(db, current_user, user_id)
+    return start_job(user.id, "nav")
+
+
 @router.get("/{user_id}/benchmark-status/{kind}", response_model=BenchmarkJob)
 async def benchmark_job_status(
     user_id: str,

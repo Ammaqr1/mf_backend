@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import (
 
 
 DATABASE_URL = os.getenv("DATABASE_URL")
+print("DATABASE_URL:", DATABASE_URL)
 if not DATABASE_URL:
     raise RuntimeError("DATABASE_URL is missing or empty")
 
@@ -52,20 +53,3 @@ async def close_db():
 
 
 
-# For sychornize db 
-
-# from sqlalchemy import create_engine
-# from sqlalchemy.orm import sessionmaker
-
-# # Create the Engine
-# engine = create_engine(
-#     DATABASE_URL,
-#     echo=False,  # Prints SQL queries (good for development)
-# )
-
-# # Create a Session factory
-# Session = sessionmaker(
-#     bind=engine,
-#     autoflush=False,
-#     autocommit=False,
-# )

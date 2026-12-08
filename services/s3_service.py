@@ -63,11 +63,11 @@ def download_pdf(object_key: str) -> bytes:
 
 def check_pdf_password(object_key: str, password: str | None) -> bool | None:
     """None = PDF is not encrypted, True = password opens it, False = missing/wrong."""
-    import fitz  # pymupdf
+    import pymupdf
 
     try:
         body = s3_client.get_object(Bucket=AWS_S3_BUCKET, Key=object_key)["Body"].read()
-        doc = fitz.open(stream=body, filetype="pdf")
+        doc = pymupdf.open(stream=body, filetype="pdf")
     except Exception:
         return None  # unreadable PDF: can't judge the password
 

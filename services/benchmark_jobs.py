@@ -10,11 +10,11 @@ import logging
 
 from app.db.db import SessionLocal
 from app.services.benchmark_search_service import search_and_save_benchmarks
-from app.services.benchmark_service import refresh_amfi_benchmarks
+from app.services.benchmark_service import refresh_amfi_benchmarks, refresh_nav_data
 
 log = logging.getLogger(__name__)
 
-KINDS = ("ai", "amfi")
+KINDS = ("ai", "amfi", "nav")
 
 # (user_id, kind) -> {"status": "running"|"done"|"error", "result", "error"}
 _JOBS: dict[tuple[str, str], dict] = {}
@@ -31,6 +31,8 @@ async def _run(user_id: str, kind: str, nav_date) -> None:
         async with SessionLocal() as db:
             if kind == "ai":
                 result = await search_and_save_benchmarks(db, user_id, nav_date)
+            elif kind == "nav":
+                result = await refresh_nav_data(db, user_id)
             else:
                 result = await refresh_amfi_benchmarks(db, user_id)
         _JOBS[key] = {"status": "done", "result": result, "error": None}
