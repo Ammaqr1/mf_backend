@@ -2,6 +2,8 @@ from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict
 
+from app.schemas.labels import LabelItem
+
 
 class InvestorSummary(BaseModel):
     id: str
@@ -14,6 +16,8 @@ class InvestorSummary(BaseModel):
     holdings_count: int
     total_cost: float
     market_value: float
+    nav_date: datetime | None = None  # latest NAV date across holdings
+    labels: list[LabelItem] = []  # the caller's labels on this investor
 
 
 class HoldingItem(BaseModel):

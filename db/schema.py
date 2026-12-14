@@ -318,6 +318,40 @@ class RefreshToken(Base):
     )
 
 
+class Label(Base):
+    """A tag a logged-in account creates and attaches to investors (Main board).
+    Labels are private to the account that created them."""
+
+    __tablename__ = "labels"
+    __table_args__ = (UniqueConstraint("credential_id", "name"),)
+
+    id: Mapped[str] = mapped_column(
+        String(CUID_LEN), primary_key=True, default=generate_cuid
+    )
+    credential_id: Mapped[str] = mapped_column(
+        String(CUID_LEN),
+        ForeignKey("credentials.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(40), nullable=False)
+    color: Mapped[str] = mapped_column(String(9), nullable=False, default="#6366f1")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+
+
+class UserLabel(Base):
+    """Association: which labels are attached to which investor."""
+
+    __tablename__ = "user_labels"
+
+    user_id: Mapped[str] = mapped_column(
+        String(CUID_LEN), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    label_id: Mapped[str] = mapped_column(
+        String(CUID_LEN), ForeignKey("labels.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+
+
 class Prompt(Base):
     """One row per prompt type (unique); the prompt text is filled in from the UI."""
 

@@ -41,12 +41,15 @@ async def _owner_id(db: AsyncSession, current_user, document_id: str) -> str:
 @router.get("", response_model=Page[DocumentResponse])
 async def list_my_documents(
     params: PageParams = Depends(),
+    q: str | None = None,
     current_user=Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     # admins see every document; everyone else only their own uploads
     owner = None if current_user.is_admin else str(current_user.id)
-    items, total = await list_documents_page(db, owner, params.per_page, params.offset)
+    items, total = await list_documents_page(
+        db, owner, params.per_page, params.offset, q
+    )
     resume_if_orphaned(items)
     return make_page(items, params, total)
 

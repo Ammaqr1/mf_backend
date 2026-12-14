@@ -10,7 +10,10 @@ api_router = APIRouter()
 from app.api.v1.endpoints.admin import router as admin_router
 from app.api.v1.endpoints.prompts import router as prompts_router
 
+from app.api.v1.endpoints.labels import router as labels_router
+
 api_router.include_router(users_router)
+api_router.include_router(labels_router)
 api_router.include_router(admin_router)
 api_router.include_router(prompts_router)
 

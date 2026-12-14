@@ -60,11 +60,14 @@ async def list_documents_page(
     credential_id: str | None,
     limit: int,
     offset: int,
+    q: str | None = None,
 ) -> tuple[list[Document], int]:
     """credential_id=None lists every user's documents (admin view)."""
     conds = [Document.deleted_at.is_(None)]
     if credential_id is not None:
         conds.append(Document.credential_id == credential_id)
+    if q and q.strip():
+        conds.append(Document.original_filename.ilike(f"%{q.strip()}%"))
 
     total = (
         await db.execute(select(func.count()).select_from(Document).where(*conds))

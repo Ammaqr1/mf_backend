@@ -4,7 +4,6 @@ import os
 from fastapi.concurrency import run_in_threadpool
 from google import genai
 from google.genai import types
-from groq import Groq
 from pydantic import BaseModel, Field
 from dotenv import load_dotenv
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,36 +13,41 @@ from app.db.queries.prompts import get_prompt_text
 load_dotenv()
 
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
-GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
 
 # type of the row in the `prompts` table that holds this system prompt
-CRITIC_FINDING_PROMPT_TYPE = "critic finding prompt"
+CRITIC_FINDING_PROMPT_TYPE = "Critic finding prompt"
 BENCHMARK_PROMPT = "benchmark"
 
 
-def generate(contents: list | str | None = None, system_prompt: str | None = None) -> str:
-    """Run Gemini on `contents`, with `system_prompt` as the system instruction."""
-    client = genai.Client(
-        api_key=GEMINI_API_KEY,
-    )
+def generate(
+    contents: list | str | None = None,
+    system_prompt: str | None = None,
+    response_schema: type | dict | None = None,
+) -> str:
+    """Run Gemini on `contents`, with `system_prompt` as the system instruction.
 
-    model = "gemini-3.1-flash-lite"
-    tools = [
-        types.Tool(googleSearch=types.GoogleSearch()),
-    ]
-    generate_content_config = types.GenerateContentConfig(
+    If `response_schema` (Pydantic model class or JSON schema dict) is given, the
+    reply is constrained to that schema and returned as a JSON string; parse it with
+    `json.loads` or `Model.model_validate_json`.
+    """
+    client = genai.Client(api_key=GEMINI_API_KEY)
+
+    extra = {}
+    if response_schema is not None:
+        extra["response_mime_type"] = "application/json"
+        extra["response_schema"] = response_schema
+    config = types.GenerateContentConfig(
         system_instruction=system_prompt,
-        thinking_config=types.ThinkingConfig(
-            thinking_level="MINIMAL",
-        ),
-        tools=tools,
+        thinking_config=types.ThinkingConfig(thinking_level="MINIMAL"),
+        tools=[types.Tool(googleSearch=types.GoogleSearch())],
+        **extra,
     )
 
     out = ""
     for chunk in client.models.generate_content_stream(
-        model=model,
+        model="gemini-3.1-flash-lite",
         contents=contents or [],
-        config=generate_content_config,
+        config=config,
     ):
         if text := chunk.text:
             out += text
@@ -59,87 +63,25 @@ class PointwiseOutput(BaseModel):
         return "\n".join(f"* {p}" for p in self.points)
 
 
-def generate_groq_points(contents: list | str | None = None, system_prompt: str | None = None) -> str:
-    """Groq reply as 2-5 markdown bullet points ("* point")."""
-    raw = generate_groq(contents, system_prompt, response_schema=PointwiseOutput)
-    data = PointwiseOutput.model_validate_json(raw)
-    return data.as_bullets()
-
-
-def generate_groq(
-    contents: list | str | None = None,
-    system_prompt: str | None = None,
-    response_schema: type | dict | None = None,
-) -> str:
-    """Run Groq (gpt-oss-120b) on `contents`, with `system_prompt` as the system message.
-
-    If `response_schema` (Pydantic model class or JSON schema dict) is given, the
-    reply is constrained to that schema and returned as a JSON string; parse it with
-    `json.loads` or `Model.model_validate_json`.
-
-    `contents` may be a string, or a list of strings / {"role", "content"} dicts.
-    """
-    client = Groq(api_key=GROQ_API_KEY)
-
-    messages = []
-    if system_prompt:
-        messages.append({"role": "system", "content": system_prompt})
-    if isinstance(contents, str):
-        messages.append({"role": "user", "content": contents})
-    else:
-        for item in contents or []:
-            if isinstance(item, str):
-                messages.append({"role": "user", "content": item})
-            else:
-                messages.append(item)
-
-    extra = {}
-    if response_schema is not None:
-        # Accept a Pydantic model class or a ready-made JSON schema dict.
-        schema = (
-            response_schema.model_json_schema()
-            if hasattr(response_schema, "model_json_schema")
-            else response_schema
-        )
-        extra["response_format"] = {
-            "type": "json_schema",
-            "json_schema": {
-                "name": schema.get("title", "response"),
-                "schema": schema,
-            },
-        }
-
-    completion = client.chat.completions.create(
-        model="openai/gpt-oss-120b",
-        messages=messages,
-        temperature=1,
-        max_completion_tokens=2048,
-        top_p=1,
-        reasoning_effort="medium",
-        stream=True,
-        stop=None,
-        **extra,
-    )
-
-    out = ""
-    for chunk in completion:
-        out += chunk.choices[0].delta.content or ""
-    return out
+def generate_points(contents: list | str | None = None, system_prompt: str | None = None) -> str:
+    """Gemini reply as 2-5 markdown bullet points ("* point"), via structured output."""
+    raw = generate(contents, system_prompt, response_schema=PointwiseOutput)
+    return PointwiseOutput.model_validate_json(raw).as_bullets()
 
 
 async def generate_critic_findings(
-    db: AsyncSession, contents: list | str, provider: str = "gemini"
+    db: AsyncSession, contents: list | str
 ) -> str:
     """Load the 'critic finding prompt' from the prompts table and use it as the
     system prompt. Raises ValueError if no prompt has been written for it yet."""
     system_prompt = await get_prompt_text(db, CRITIC_FINDING_PROMPT_TYPE)
+    print("the system prompt is", system_prompt)
     if not system_prompt:
         raise ValueError(
             f"No prompt saved for type '{CRITIC_FINDING_PROMPT_TYPE}'. "
             "Add one on the Prompts page."
         )
-    fn = generate_groq_points if provider == "groq" else generate
-    return await run_in_threadpool(fn, contents, system_prompt)
+    return await run_in_threadpool(generate_points, contents, system_prompt)
 
 
 # holding fields sent to the model
@@ -162,11 +104,9 @@ def holdings_to_prompt_data(holdings) -> str:
 async def generate_user_ai_notes(
     db: AsyncSession, user, holdings, commit: bool = True
 ) -> str:
-    """Run the critic prompt on all of the user's holdings via Groq and set the
+    """Run the critic prompt on all of the user's holdings via Gemini and set the
     bullet points on `user.ai_notes`. With commit=False the caller owns the commit."""
-    notes = await generate_critic_findings(
-        db, holdings_to_prompt_data(holdings), provider="groq"
-    )
+    notes = await generate_critic_findings(db, holdings_to_prompt_data(holdings))
     user.ai_notes = notes
     if commit:
         await db.commit()

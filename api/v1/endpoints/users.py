@@ -1,13 +1,14 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependecies import get_current_user
 from app.db.db import get_db
-from app.db.schema import MutualFundHolding, MutualFundTransaction, User
+from app.db.schema import Label, MutualFundHolding, MutualFundTransaction, User, UserLabel
 from app.services.ai_service import generate_user_ai_notes
 from app.services.benchmark_jobs import KINDS, get_job, start_job
 from app.schemas.common import Page, PageParams, make_page
+from app.schemas.labels import InvestorLabelsUpdate, LabelItem
 from app.schemas.users import (
     InvestorDetail,
     InvestorNotes,
@@ -20,7 +21,9 @@ from app.schemas.users import (
 router = APIRouter(prefix="/users", tags=["Users"])
 
 
-def _summary(user: User, count: int, cost: float, value: float) -> dict:
+def _summary(
+    user: User, count: int, cost: float, value: float, nav_date=None, labels=None
+) -> dict:
     return {
         "id": user.id,
         "name": user.name,
@@ -32,12 +35,35 @@ def _summary(user: User, count: int, cost: float, value: float) -> dict:
         "holdings_count": count,
         "total_cost": cost,
         "market_value": value,
+        "nav_date": nav_date,
+        "labels": labels or [],
     }
+
+
+async def _labels_for(db: AsyncSession, current_user, user_ids: list[str]) -> dict:
+    """{investor id: [the caller's labels on it]} for the given investors."""
+    if not user_ids:
+        return {}
+    rows = await db.execute(
+        select(UserLabel.user_id, Label)
+        .join(Label, Label.id == UserLabel.label_id)
+        .where(
+            UserLabel.user_id.in_(user_ids),
+            Label.credential_id == str(current_user.id),
+        )
+        .order_by(Label.name)
+    )
+    out: dict = {}
+    for uid, label in rows.all():
+        out.setdefault(uid, []).append(label)
+    return out
 
 
 @router.get("", response_model=Page[InvestorSummary])
 async def list_investors(
     params: PageParams = Depends(),
+    q: str | None = None,
+    label_id: str | None = None,
     current_user=Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -45,6 +71,24 @@ async def list_investors(
     conds = [User.deleted_at.is_(None)]
     # if not current_user.is_admin:
     #     conds.append(User.credentials_id == str(current_user.id))
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        conds.append(
+            or_(User.name.ilike(like), User.pan.ilike(like), User.email.ilike(like))
+        )
+
+    if label_id:
+        # only the caller's own labels count
+        conds.append(
+            User.id.in_(
+                select(UserLabel.user_id)
+                .join(Label, Label.id == UserLabel.label_id)
+                .where(
+                    UserLabel.label_id == label_id,
+                    Label.credential_id == str(current_user.id),
+                )
+            )
+        )
 
     total = (
         await db.execute(select(func.count()).select_from(User).where(*conds))
@@ -56,16 +100,21 @@ async def list_investors(
             func.count(MutualFundHolding.id),
             func.coalesce(func.sum(MutualFundHolding.total_cost), 0.0),
             func.coalesce(func.sum(MutualFundHolding.market_value), 0.0),
+            func.max(MutualFundHolding.nav_date),
         )
         .outerjoin(MutualFundHolding, MutualFundHolding.user_id == User.id)
         .where(*conds)
         .group_by(User.id)
-        .order_by(User.name, User.id)
+        .order_by(User.created_at.desc(), User.id)
         .limit(params.per_page)
         .offset(params.offset)
     )
     rows = (await db.execute(stmt)).all()
-    items = [_summary(u, int(c), float(cost), float(val)) for u, c, cost, val in rows]
+    labels_by_user = await _labels_for(db, current_user, [r[0].id for r in rows])
+    items = [
+        _summary(u, int(c), float(cost), float(val), nav, labels_by_user.get(u.id))
+        for u, c, cost, val, nav in rows
+    ]
     return make_page(items, params, total)
 
 
@@ -111,7 +160,13 @@ async def get_investor(
     cost = sum(h.total_cost or 0 for h in holdings)
     value = sum(h.market_value or 0 for h in holdings)
     return {
-        **_summary(user, len(holdings), cost, value),
+        **_summary(
+            user,
+            len(holdings),
+            cost,
+            value,
+            max((h.nav_date for h in holdings if h.nav_date), default=None),
+        ),
         "address": user.address,
         "notes": user.notes,
         "ai_notes": user.ai_notes,
@@ -128,6 +183,50 @@ async def _own_investor(db: AsyncSession, current_user, user_id: str) -> User:
     if not user:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Investor not found")
     return user
+
+
+@router.put("/{user_id}/labels", response_model=list[LabelItem])
+async def set_investor_labels(
+    user_id: str,
+    body: InvestorLabelsUpdate,
+    current_user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Replace the caller's labels on this investor with `label_ids`."""
+    exists = (
+        await db.execute(select(User.id).where(User.id == user_id, User.deleted_at.is_(None)))
+    ).scalar_one_or_none()
+    if not exists:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Investor not found")
+    mine = (
+        (
+            await db.execute(
+                select(Label).where(Label.credential_id == str(current_user.id))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    mine_by_id = {l.id: l for l in mine}
+    wanted = set(body.label_ids)
+    if not wanted <= mine_by_id.keys():
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown label")
+    existing = set(
+        (
+            await db.execute(
+                select(UserLabel.label_id).where(
+                    UserLabel.user_id == user_id,
+                    UserLabel.label_id.in_(mine_by_id.keys()),
+                )
+            )
+        ).scalars()
+    )
+    for lid in wanted - existing:
+        db.add(UserLabel(user_id=user_id, label_id=lid))
+    for lid in existing - wanted:
+        await db.delete(await db.get(UserLabel, (user_id, lid)))
+    await db.commit()
+    return sorted((mine_by_id[l] for l in wanted), key=lambda l: l.name)
 
 
 @router.post("/{user_id}/ai-notes", response_model=InvestorNotes)
