@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependecies import get_current_user
 from app.db.db import get_db
-from app.db.schema import Label, MutualFundHolding, MutualFundTransaction, User, UserLabel
+from app.db.schema import Document, Label, MutualFundHolding, MutualFundTransaction, User, UserLabel
 from app.services.ai_service import generate_user_ai_notes
 from app.services.benchmark_jobs import KINDS, get_job, start_job
 from app.schemas.common import Page, PageParams, make_page
@@ -59,6 +59,19 @@ async def _labels_for(db: AsyncSession, current_user, user_ids: list[str]) -> di
     return out
 
 
+def _access_cond(current_user):
+    """Admins see every investor; everyone else only the ones their own uploads
+    created or last refreshed (one investor per PAN, so a PAN first imported by
+    another account still shows up for whoever uploaded its latest statement)."""
+    if current_user.is_admin:
+        return None
+    me = str(current_user.id)
+    return or_(
+        User.credentials_id == me,
+        User.reference.in_(select(Document.id).where(Document.credential_id == me)),
+    )
+
+
 @router.get("", response_model=Page[InvestorSummary])
 async def list_investors(
     params: PageParams = Depends(),
@@ -69,8 +82,8 @@ async def list_investors(
 ):
     # admins see every investor; everyone else only their own
     conds = [User.deleted_at.is_(None)]
-    # if not current_user.is_admin:
-    #     conds.append(User.credentials_id == str(current_user.id))
+    if (access := _access_cond(current_user)) is not None:
+        conds.append(access)
     if q and q.strip():
         like = f"%{q.strip()}%"
         conds.append(
@@ -124,12 +137,7 @@ async def get_investor(
     current_user=Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    conds = [User.id == user_id, User.deleted_at.is_(None)]
-    # if not current_user.is_admin:
-    #     conds.append(User.credentials_id == str(current_user.id))
-    user = (await db.execute(select(User).where(*conds))).scalar_one_or_none()
-    if not user:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Investor not found")
+    user = await _own_investor(db, current_user, user_id)
 
     holdings = (
         (
@@ -177,8 +185,8 @@ async def get_investor(
 
 async def _own_investor(db: AsyncSession, current_user, user_id: str) -> User:
     conds = [User.id == user_id, User.deleted_at.is_(None)]
-    if not current_user.is_admin:
-        conds.append(User.credentials_id == str(current_user.id))
+    if (access := _access_cond(current_user)) is not None:
+        conds.append(access)
     user = (await db.execute(select(User).where(*conds))).scalar_one_or_none()
     if not user:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Investor not found")
@@ -193,11 +201,7 @@ async def set_investor_labels(
     db: AsyncSession = Depends(get_db),
 ):
     """Replace the caller's labels on this investor with `label_ids`."""
-    exists = (
-        await db.execute(select(User.id).where(User.id == user_id, User.deleted_at.is_(None)))
-    ).scalar_one_or_none()
-    if not exists:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Investor not found")
+    await _own_investor(db, current_user, user_id)  # 404 unless the caller may see it
     mine = (
         (
             await db.execute(

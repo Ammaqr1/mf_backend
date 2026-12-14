@@ -16,7 +16,7 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 
 # type of the row in the `prompts` table that holds this system prompt
 CRITIC_FINDING_PROMPT_TYPE = "Critic finding prompt"
-BENCHMARK_PROMPT = "benchmark"
+BENCHMARK_PROMPT = "Benchmark"
 
 
 def generate(
