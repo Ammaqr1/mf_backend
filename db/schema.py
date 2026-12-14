@@ -345,7 +345,7 @@ class UserLabel(Base):
     __tablename__ = "user_labels"
 
     user_id: Mapped[str] = mapped_column(
-        String(CUID_LEN), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+        String(CUID_LEN), ForeignKey("user.id", ondelete="CASCADE"), primary_key=True
     )
     label_id: Mapped[str] = mapped_column(
         String(CUID_LEN), ForeignKey("labels.id", ondelete="CASCADE"), primary_key=True, index=True

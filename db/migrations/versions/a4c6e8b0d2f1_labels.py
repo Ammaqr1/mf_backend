@@ -34,7 +34,7 @@ def upgrade() -> None:
         'user_labels',
         sa.Column('user_id', sa.String(length=32), nullable=False),
         sa.Column('label_id', sa.String(length=32), nullable=False),
-        sa.ForeignKeyConstraint(['user_id'], ['users.id'], ondelete='CASCADE'),
+        sa.ForeignKeyConstraint(['user_id'], ['user.id'], ondelete='CASCADE'),
         sa.ForeignKeyConstraint(['label_id'], ['labels.id'], ondelete='CASCADE'),
         sa.PrimaryKeyConstraint('user_id', 'label_id'),
     )
