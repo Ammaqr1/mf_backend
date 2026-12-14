@@ -1,7 +1,7 @@
 """labels and user_labels
 
 Revision ID: a4c6e8b0d2f1
-Revises: 9f977cd0529f
+Revises: 0bb60130c4a4
 Create Date: 2026-12-14 12:00:00
 
 """
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 
 
 revision: str = 'a4c6e8b0d2f1'
-down_revision: Union[str, Sequence[str], None] = '9f977cd0529f'
+down_revision: Union[str, Sequence[str], None] = '0bb60130c4a4'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
