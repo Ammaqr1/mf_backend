@@ -32,6 +32,8 @@ def update_mf_schema(nav_latest : dict) -> dict:
     scheme_category = split_schema[0].strip()
     if scheme_category == "Fund of Funds Scheme (Domestic)":
         scheme_category = 'Other Scheme'
+    if scheme_category == "Other":
+        scheme_category = 'Other Scheme'    
     nav_latest['meta']['scheme_category'] = scheme_category
     nav_latest['meta']['sub_scheme_category'] = split_schema[1].strip()
     return nav_latest
