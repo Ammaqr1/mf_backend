@@ -12,8 +12,6 @@ AWS_REGION = os.getenv("AWS_REGION")
 AWS_S3_BUCKET = os.environ["AWS_S3_BUCKET"]
 
 
-print("aws region is", AWS_REGION)
-
 MAX_PDF_SIZE = 50 * 1024 * 1024  # 50 MB
 
 s3_client = boto3.client(

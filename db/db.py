@@ -15,7 +15,6 @@ from sqlalchemy.ext.asyncio import (
 
 
 DATABASE_URL = os.getenv("DATABASE_URL")
-print("DATABASE_URL:", DATABASE_URL)
 if not DATABASE_URL:
     raise RuntimeError("DATABASE_URL is missing or empty")
 

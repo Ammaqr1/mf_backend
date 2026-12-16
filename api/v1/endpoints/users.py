@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependecies import get_current_user
 from app.db.db import get_db
-from app.db.schema import Document, Label, MutualFundHolding, MutualFundTransaction, User, UserLabel
+from app.db.schema import Credentials, Document, Label, MutualFundHolding, MutualFundTransaction, User, UserLabel
 from app.services.ai_service import generate_user_ai_notes
 from app.services.benchmark_jobs import KINDS, get_job, start_job
 from app.schemas.common import Page, PageParams, make_page
@@ -129,6 +129,49 @@ async def list_investors(
         for u, c, cost, val, nav in rows
     ]
     return make_page(items, params, total)
+
+
+@router.get("/{user_id}/added-by")
+async def investor_added_by(
+    user_id: str,
+    current_user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Admin only: who added this investor, and every account's labels on it."""
+    if not current_user.is_admin:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Admin access required")
+    user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    if user is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Investor not found")
+
+    def _acct(c):
+        return {"id": c.id, "name": c.name, "email": c.email} if c else None
+
+    added_by = None
+    if user.credentials_id:
+        added_by = _acct(await db.get(Credentials, user.credentials_id))
+    last_upload = None
+    if user.reference:
+        doc = await db.get(Document, user.reference)
+        if doc:
+            last_upload = _acct(await db.get(Credentials, doc.credential_id))
+
+    rows = await db.execute(
+        select(Credentials, Label)
+        .join(Label, Label.credential_id == Credentials.id)
+        .join(UserLabel, UserLabel.label_id == Label.id)
+        .where(UserLabel.user_id == user_id)
+        .order_by(Credentials.name, Label.name)
+    )
+    by_acct: dict = {}
+    for c, label in rows.all():
+        entry = by_acct.setdefault(c.id, {**_acct(c), "labels": []})
+        entry["labels"].append({"id": label.id, "name": label.name, "color": label.color})
+    return {
+        "added_by": added_by,
+        "last_upload_by": last_upload,
+        "labels_by_account": list(by_acct.values()),
+    }
 
 
 @router.get("/{user_id}", response_model=InvestorDetail)
