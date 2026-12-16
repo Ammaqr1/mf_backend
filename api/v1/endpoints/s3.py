@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependecies import get_current_user
@@ -12,6 +13,8 @@ from app.schemas.s3 import (
     UploadUrlResponse,
     VerifyUploadRequest,
 )
+from app.db.queries.documents import get_document_by_id
+from app.services.s3_service import unlocked_pdf_bytes
 from app.services.document_service import (
     process_by_id,
     resume_if_orphaned,
@@ -138,3 +141,31 @@ async def cancel_extraction_endpoint(
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+
+
+@router.get("/{document_id}/download")
+async def download_unlocked_document(
+    document_id: str,
+    current_user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """The original CAS PDF with its password removed."""
+    document = await get_document_by_id(
+        db, await _owner_id(db, current_user, document_id), document_id
+    )
+    if document is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Document not found")
+    try:
+        data = await run_in_threadpool(
+            unlocked_pdf_bytes, document.s3_key, document.password
+        )
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
+    name = (document.original_filename or f"{document.id}.pdf").replace('"', "")
+    if not name.lower().endswith(".pdf"):
+        name += ".pdf"
+    return Response(
+        content=data,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )

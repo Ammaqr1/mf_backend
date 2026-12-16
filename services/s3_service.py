@@ -122,3 +122,16 @@ def verify_uploaded_pdf(user_id: str, object_key: str):
             raise ValueError("Uploaded document not found")
 
         raise
+
+def unlocked_pdf_bytes(object_key: str, password: str | None) -> bytes:
+    """The stored PDF with its password protection removed."""
+    import pymupdf
+
+    body = download_pdf(object_key)
+    doc = pymupdf.open(stream=body, filetype="pdf")
+    try:
+        if doc.needs_pass and not doc.authenticate(password or ""):
+            raise ValueError("Wrong or missing PDF password")
+        return doc.tobytes(encryption=pymupdf.PDF_ENCRYPT_NONE)
+    finally:
+        doc.close()
