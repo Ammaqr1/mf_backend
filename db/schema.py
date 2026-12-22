@@ -352,6 +352,29 @@ class UserLabel(Base):
     )
 
 
+class InvestorShare(Base):
+    """Owner invites another account to work on an investor (full access once accepted)."""
+
+    __tablename__ = "investor_shares"
+    __table_args__ = (UniqueConstraint("user_id", "shared_with_id"),)
+
+    id: Mapped[str] = mapped_column(
+        String(CUID_LEN), primary_key=True, default=generate_cuid
+    )
+    user_id: Mapped[str] = mapped_column(
+        String(CUID_LEN), ForeignKey("user.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    invited_by_id: Mapped[str] = mapped_column(
+        String(CUID_LEN), ForeignKey("credentials.id", ondelete="CASCADE"), nullable=False
+    )
+    shared_with_id: Mapped[str] = mapped_column(
+        String(CUID_LEN), ForeignKey("credentials.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # pending -> accepted (declined / revoked rows are deleted)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+
+
 class Prompt(Base):
     """One row per prompt type (unique); the prompt text is filled in from the UI."""
 

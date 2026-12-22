@@ -10,6 +10,14 @@ from app.db.schema import (
     User,
 )
 
+# scheme facts from tigzig: valid for any statement date
+_LOOKUP_FIELDS = frozenset({"scheme_code", "scheme_category", "sub_scheme_category", "benchmark"})
+# figures computed for one NAV date (past NAVs, benchmark returns)
+_DATED_LOOKUP_FIELDS = frozenset({
+    "fund_1y_close", "fund_3y_close", "fund_5y_close",
+    "benchmark_return_1y", "benchmark_return_3y", "benchmark_return_5y",
+})
+
 
 async def get_or_create_user(
     db: AsyncSession,
@@ -69,10 +77,17 @@ async def upsert_holding(
         )
         db.add(holding)
 
+    # Fields filled by network lookups (tigzig / AMFI). A failed lookup returns
+    # None, which must not wipe what an earlier import or refresh saved.
+    # Date-bound figures are kept only while the NAV date is unchanged.
+    same_date = holding.nav_date is not None and holding.nav_date == values.get("nav_date")
     for field, value in values.items():
+        if value is None and (
+            field in _LOOKUP_FIELDS or (same_date and field in _DATED_LOOKUP_FIELDS)
+        ):
+            continue
         setattr(holding, field, value)
 
-        
     await db.flush()
     return holding
 

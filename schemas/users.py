@@ -102,3 +102,7 @@ class BenchmarkJob(BaseModel):
     status: str  # idle | running | done | error
     result: BenchmarkSearchResult | None = None
     error: str | None = None
+
+
+class ShareInvite(BaseModel):
+    email: str

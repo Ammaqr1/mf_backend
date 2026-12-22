@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependecies import get_current_user
 from app.db.db import get_db
-from app.db.schema import Credentials, Document, Label, MutualFundHolding, MutualFundTransaction, User, UserLabel
+from app.db.schema import Credentials, Document, InvestorShare, Label, MutualFundHolding, MutualFundTransaction, User, UserLabel
 from app.services.ai_service import generate_user_ai_notes
 from app.services.benchmark_jobs import KINDS, get_job, start_job
 from app.schemas.common import Page, PageParams, make_page
@@ -16,6 +16,7 @@ from app.schemas.users import (
     BenchmarkSearchRequest,
     BenchmarkJob,
     InvestorSummary,
+    ShareInvite,
 )
 
 router = APIRouter(prefix="/users", tags=["Users"])
@@ -68,6 +69,12 @@ def _access_cond(current_user):
     me = str(current_user.id)
     return or_(
         User.credentials_id == me,
+        User.id.in_(
+            select(InvestorShare.user_id).where(
+                InvestorShare.shared_with_id == me,
+                InvestorShare.status == "accepted",
+            )
+        ),
         User.reference.in_(select(Document.id).where(Document.credential_id == me)),
     )
 
@@ -129,6 +136,155 @@ async def list_investors(
         for u, c, cost, val, nav in rows
     ]
     return make_page(items, params, total)
+
+
+@router.get("/shares/incoming")
+async def incoming_invites(
+    current_user=Depends(get_current_user), db: AsyncSession = Depends(get_db)
+):
+    """Invites sent to the caller that are waiting for a reply."""
+    rows = await db.execute(
+        select(InvestorShare, User, Credentials)
+        .join(User, User.id == InvestorShare.user_id)
+        .join(Credentials, Credentials.id == InvestorShare.invited_by_id)
+        .where(
+            InvestorShare.shared_with_id == str(current_user.id),
+            InvestorShare.status == "pending",
+            User.deleted_at.is_(None),
+        )
+        .order_by(InvestorShare.created_at.desc())
+    )
+    return [
+        {
+            "id": sh.id,
+            "investor": {"id": u.id, "name": u.name, "pan": u.pan},
+            "invited_by": {"id": c.id, "name": c.name, "email": c.email},
+            "created_at": sh.created_at,
+        }
+        for sh, u, c in rows.all()
+    ]
+
+
+async def _reply_target(db, current_user, share_id: str) -> InvestorShare:
+    share = await db.get(InvestorShare, share_id)
+    if share is None or share.shared_with_id != str(current_user.id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Invite not found")
+    return share
+
+
+@router.post("/shares/{share_id}/accept")
+async def accept_invite(
+    share_id: str,
+    current_user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    share = await _reply_target(db, current_user, share_id)
+    share.status = "accepted"
+    await db.commit()
+    return {"id": share.id, "investor_id": share.user_id, "status": share.status}
+
+
+@router.post("/shares/{share_id}/decline", status_code=status.HTTP_204_NO_CONTENT)
+async def decline_invite(
+    share_id: str,
+    current_user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await db.delete(await _reply_target(db, current_user, share_id))
+    await db.commit()
+
+
+@router.get("/{user_id}/shares")
+async def list_investor_shares(
+    user_id: str,
+    current_user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Who this investor is shared with (anyone with access may look)."""
+    await _own_investor(db, current_user, user_id)
+    rows = await db.execute(
+        select(InvestorShare, Credentials)
+        .join(Credentials, Credentials.id == InvestorShare.shared_with_id)
+        .where(InvestorShare.user_id == user_id)
+        .order_by(InvestorShare.created_at)
+    )
+    return [
+        {"id": sh.id, "status": sh.status, "name": c.name, "email": c.email}
+        for sh, c in rows.all()
+    ]
+
+
+@router.get("/{user_id}/share-candidates")
+async def share_candidates(
+    user_id: str,
+    current_user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Accounts this investor could still be shared with (not the caller, not banned,
+    not already invited)."""
+    await _own_investor(db, current_user, user_id)
+    rows = await db.execute(
+        select(Credentials)
+        .where(
+            Credentials.id != str(current_user.id),
+            Credentials.is_banned.is_(False),
+            Credentials.id.not_in(
+                select(InvestorShare.shared_with_id).where(InvestorShare.user_id == user_id)
+            ),
+        )
+        .order_by(Credentials.name)
+    )
+    return [{"id": c.id, "name": c.name, "email": c.email} for c in rows.scalars()]
+
+
+@router.post("/{user_id}/shares", status_code=status.HTTP_201_CREATED)
+async def invite_to_investor(
+    user_id: str,
+    body: ShareInvite,
+    current_user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Invite another account (by email) to work on this investor."""
+    await _own_investor(db, current_user, user_id)
+    target = (
+        await db.execute(
+            select(Credentials).where(func.lower(Credentials.email) == body.email.strip().lower())
+        )
+    ).scalar_one_or_none()
+    if target is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No account with that email")
+    if target.id == str(current_user.id):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "You already have access")
+    if (
+        await db.execute(
+            select(InvestorShare.id).where(
+                InvestorShare.user_id == user_id, InvestorShare.shared_with_id == target.id
+            )
+        )
+    ).first():
+        raise HTTPException(status.HTTP_409_CONFLICT, "Already invited")
+    share = InvestorShare(
+        user_id=user_id, invited_by_id=str(current_user.id), shared_with_id=target.id
+    )
+    db.add(share)
+    await db.commit()
+    return {"id": share.id, "status": share.status, "name": target.name, "email": target.email}
+
+
+@router.delete("/{user_id}/shares/{share_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def revoke_share(
+    user_id: str,
+    share_id: str,
+    current_user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Revoke an invite / remove someone's access."""
+    await _own_investor(db, current_user, user_id)
+    share = await db.get(InvestorShare, share_id)
+    if share is None or share.user_id != user_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Share not found")
+    await db.delete(share)
+    await db.commit()
 
 
 @router.get("/{user_id}/added-by")

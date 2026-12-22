@@ -209,6 +209,8 @@ def get_benchmark_returns(
                     table = ast.literal_eval(benchmark_data)
                 else:
                     print("Benchmark data is not present in the database, fetching from AMFI")
+                    # only a live fetch needs AMFI; fails fast if it is blocked
+                    ensure_amfi_reachable()
                     table = _benchmark_returns_for(d.strftime("%d-%b-%Y"))
                     if table:  # empty report = holiday / not published: don't store
                         _db_call(_save_report, day, str(table))
@@ -292,15 +294,20 @@ async def refresh_amfi_benchmarks(db: AsyncSession, user_id: str) -> dict:
     )
 
     def lookup() -> dict:
-        # blocking HTTP; one AMFI report per date is cached across holdings
-        # raise (-> job status "error") instead of reporting a silent "0 updated"
-        ensure_amfi_reachable()
+        # blocking HTTP; one AMFI report per date is cached across holdings.
+        # Reports saved in benchmark_history are used without calling AMFI, so
+        # this works even when AMFI blocks the server's IP.
         try:
-            return {
+            out = {
                 h.id: get_benchmark_returns(h.benchmark, h.nav_date) for h in holdings
             }
         finally:
             clear_benchmark_cache()
+        # raise (-> job status "error") instead of reporting a silent "0 updated"
+        found = any(v is not None for r in out.values() for v in r.values())
+        if holdings and not found and time.monotonic() < _amfi_down_until:
+            raise RuntimeError("AMFI is unreachable from this server (blocked or down)")
+        return out
 
     returns = await run_in_threadpool(lookup)
 
