@@ -43,7 +43,7 @@ def filter_mf_search_based_on_isin(scheme_name:str, isin : str) -> dict:
     mf_search = get_mf_search(scheme_name)
     for item in mf_search:
         nav_latest = get_nav_latest(item['schemeCode'])
-        # print("the nav_latest is", nav_latest)
+        print("the nav_latest is", nav_latest)
         print()
         if nav_latest['meta']['isin_growth'] == isin:
             nav_latest = update_mf_schema(nav_latest)
@@ -53,11 +53,11 @@ def filter_mf_search_based_on_isin(scheme_name:str, isin : str) -> dict:
 
 
 if __name__ == "__main__":
-    q = "Groww Silver ETF FOF"
+    q = "Zerodha CASE Silver ETF FoF - Direct Plan - Growth Option"
     datas = get_mf_search(q)
     print(datas)
 
 
-    fil = filter_mf_search_based_on_isin(q, "INF966L01986")
+    fil = filter_mf_search_based_on_isin(q, "INZ000031633")
 
     print(fil, 'the latest is')

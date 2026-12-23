@@ -95,7 +95,7 @@ def _scheme_values(folio, scheme) -> dict:
     past_navs = get_past_navs(scheme.amfi, nav_date)
 
     return {
-        "amc_name": folio.amc,
+        "amc_name": (scheme_latest or {}).get("amc") or folio.amc,
         "scheme_name": scheme.scheme,
         "scheme_type": scheme.type,
         "scheme_code": scheme.amfi,
