@@ -9,6 +9,7 @@ from dotenv import load_dotenv
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.queries.prompts import get_prompt_text
+from app.db.queries.settings import CRITIC_MODEL, get_str
 
 load_dotenv()
 
@@ -17,12 +18,43 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 # type of the row in the `prompts` table that holds this system prompt
 CRITIC_FINDING_PROMPT_TYPE = "Critic finding prompt"
 BENCHMARK_PROMPT = "Benchmark"
+# DEFAULT_MODEL = "gemini-3.1-flash-lite"
+DEFAULT_MODEL = "gemini-helium"
+
+# Models an admin can pick for critic findings. Prices are USD per 1M tokens
+# (None = not published / not known). `note` is shown next to the price.
+AVAILABLE_MODELS = [
+    {"id": "gemini-4-neon", "name": "Gemini Neon", "input": 3.00, "output": 15.00,
+     "note": "Frontier-level intelligence, fast task completion."},
+    {"id": "gemini-helium", "name": "Gemini Helium", "input": 1.50, "output": 7.50,
+     "note": "Best-in-class intelligence with speed and efficiency for high-volume workloads."},
+    {"id": "gemini-4-hydrogen", "name": "Gemini Hydrogen", "input": 1.50, "output": 7.50,
+     "note": "Efficient model for fast, dependable execution."},
+    {"id": "gemini-4-carbon", "name": "Gemini Carbon", "input": 4.00, "output": 20.00,
+     "note": "Most intelligent frontier model, for long-horizon tasks."},
+    {"id": "gemini-3.8-flash", "name": "Gemini 3.8 Flash", "input": 0.75, "output": 3.75,
+     "note": "Promotional price through Dec 31, 2026."},
+    {"id": "gemini-3.5-flash-lite", "name": "Gemini 3.5 Flash Lite", "input": 0.30, "output": 2.50,
+     "note": "Fastest, most cost-effective 3.5 model."},
+    {"id": "gemini-3.1-pro-preview", "name": "Gemini 3.1 Pro Preview", "input": 2.00, "output": 12.00,
+     "note": "Price for prompts up to 200K tokens (4.00 / 18.00 above that)."},
+    {"id": "gemini-3.1-flash-lite", "name": "Gemini 3.1 Flash Lite", "input": 0.25, "output": 1.50,
+     "note": "Most cost-efficient model, for high-volume tasks. Audio input is $0.50."},
+]
+MODEL_IDS = {m["id"] for m in AVAILABLE_MODELS}
+
+
+async def get_critic_model(db: AsyncSession) -> str:
+    """The model an admin picked for critic findings (falls back to DEFAULT_MODEL)."""
+    chosen = await get_str(db, CRITIC_MODEL)
+    return chosen if chosen in MODEL_IDS else DEFAULT_MODEL
 
 
 def generate(
     contents: list | str | None = None,
     system_prompt: str | None = None,
     response_schema: type | dict | None = None,
+    model: str = DEFAULT_MODEL,
 ) -> str:
     """Run Gemini on `contents`, with `system_prompt` as the system instruction.
 
@@ -45,7 +77,7 @@ def generate(
 
     out = ""
     for chunk in client.models.generate_content_stream(
-        model="gemini-3.1-flash-lite",
+        model=model,
         contents=contents or [],
         config=config,
     ):
@@ -63,9 +95,13 @@ class PointwiseOutput(BaseModel):
         return "\n".join(f"* {p}" for p in self.points)
 
 
-def generate_points(contents: list | str | None = None, system_prompt: str | None = None) -> str:
+def generate_points(
+    contents: list | str | None = None,
+    system_prompt: str | None = None,
+    model: str = DEFAULT_MODEL,
+) -> str:
     """Gemini reply as 2-5 markdown bullet points ("* point"), via structured output."""
-    raw = generate(contents, system_prompt, response_schema=PointwiseOutput)
+    raw = generate(contents, system_prompt, response_schema=PointwiseOutput, model=model)
     return PointwiseOutput.model_validate_json(raw).as_bullets()
 
 
@@ -81,7 +117,8 @@ async def generate_critic_findings(
             f"No prompt saved for type '{CRITIC_FINDING_PROMPT_TYPE}'. "
             "Add one on the Prompts page."
         )
-    return await run_in_threadpool(generate_points, contents, system_prompt)
+    model = await get_critic_model(db)
+    return await run_in_threadpool(generate_points, contents, system_prompt, model)
 
 
 # holding fields sent to the model

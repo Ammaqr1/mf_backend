@@ -7,8 +7,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependecies import get_current_user
 from app.db.db import get_db
-from app.db.queries.settings import REQUIRE_APPROVAL, get_bool, set_bool
+from app.db.queries.settings import CRITIC_MODEL, REQUIRE_APPROVAL, get_bool, set_bool, set_str
 from app.db.schema import Credentials, Document
+from app.services.ai_service import AVAILABLE_MODELS, MODEL_IDS, get_critic_model
 from app.schemas.common import Page, PageParams, make_page
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
@@ -99,6 +100,42 @@ async def update_settings(
 ):
     await set_bool(db, REQUIRE_APPROVAL, body.require_approval)
     return body
+
+
+class AiModelInfo(BaseModel):
+    id: str
+    name: str
+    input: float | None  # USD per 1M input tokens
+    output: float | None  # USD per 1M output tokens
+    note: str = ""
+
+
+class AiModelOut(BaseModel):
+    model: str
+    models: list[AiModelInfo]
+
+
+class AiModelIn(BaseModel):
+    model: str
+
+
+@router.get("/ai-model", response_model=AiModelOut)
+async def get_ai_model(
+    _admin=Depends(require_admin), db: AsyncSession = Depends(get_db)
+):
+    return AiModelOut(model=await get_critic_model(db), models=AVAILABLE_MODELS)
+
+
+@router.put("/ai-model", response_model=AiModelOut)
+async def set_ai_model(
+    body: AiModelIn,
+    _admin=Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    if body.model not in MODEL_IDS:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown model")
+    await set_str(db, CRITIC_MODEL, body.model)
+    return AiModelOut(model=body.model, models=AVAILABLE_MODELS)
 
 
 @router.get("/accounts", response_model=Page[AccountOut])
