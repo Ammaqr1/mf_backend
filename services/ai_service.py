@@ -18,8 +18,7 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 # type of the row in the `prompts` table that holds this system prompt
 CRITIC_FINDING_PROMPT_TYPE = "Critic finding prompt"
 BENCHMARK_PROMPT = "Benchmark"
-# DEFAULT_MODEL = "gemini-3.1-flash-lite"
-DEFAULT_MODEL = "gemini-helium"
+
 
 # Models an admin can pick for critic findings. Prices are USD per 1M tokens
 # (None = not published / not known). `note` is shown next to the price.
@@ -45,16 +44,22 @@ MODEL_IDS = {m["id"] for m in AVAILABLE_MODELS}
 
 
 async def get_critic_model(db: AsyncSession) -> str:
-    """The model an admin picked for critic findings (falls back to DEFAULT_MODEL)."""
+    """The model saved in the DB (app_settings.critic_model, set from the AI model
+    page and seeded by migration). Nothing in code needs switching."""
     chosen = await get_str(db, CRITIC_MODEL)
-    return chosen if chosen in MODEL_IDS else DEFAULT_MODEL
+    if chosen not in MODEL_IDS:
+        raise ValueError(
+            "No valid AI model saved. Pick one on the AI model page (admin)."
+        )
+    return chosen
 
 
 def generate(
     contents: list | str | None = None,
     system_prompt: str | None = None,
     response_schema: type | dict | None = None,
-    model: str = DEFAULT_MODEL,
+    *,
+    model: str,
 ) -> str:
     """Run Gemini on `contents`, with `system_prompt` as the system instruction.
 
@@ -98,7 +103,8 @@ class PointwiseOutput(BaseModel):
 def generate_points(
     contents: list | str | None = None,
     system_prompt: str | None = None,
-    model: str = DEFAULT_MODEL,
+    *,
+    model: str,
 ) -> str:
     """Gemini reply as 2-5 markdown bullet points ("* point"), via structured output."""
     raw = generate(contents, system_prompt, response_schema=PointwiseOutput, model=model)
@@ -118,7 +124,9 @@ async def generate_critic_findings(
             "Add one on the Prompts page."
         )
     model = await get_critic_model(db)
-    return await run_in_threadpool(generate_points, contents, system_prompt, model)
+    return await run_in_threadpool(
+        lambda: generate_points(contents, system_prompt, model=model)
+    )
 
 
 # holding fields sent to the model
