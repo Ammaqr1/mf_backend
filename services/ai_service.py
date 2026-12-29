@@ -31,8 +31,6 @@ AVAILABLE_MODELS = [
      "note": "Efficient model for fast, dependable execution."},
     {"id": "gemini-4-carbon", "name": "Gemini Carbon", "input": 4.00, "output": 20.00,
      "note": "Most intelligent frontier model, for long-horizon tasks."},
-    {"id": "gemini-3.8-flash", "name": "Gemini 3.8 Flash", "input": 0.75, "output": 3.75,
-     "note": "Promotional price through Dec 31, 2026."},
     {"id": "gemini-3.5-flash-lite", "name": "Gemini 3.5 Flash Lite", "input": 0.30, "output": 2.50,
      "note": "Fastest, most cost-effective 3.5 model."},
     {"id": "gemini-3.1-pro-preview", "name": "Gemini 3.1 Pro Preview", "input": 2.00, "output": 12.00,
@@ -81,6 +79,7 @@ def generate(
     )
 
     out = ""
+    print('the content is passing is ', contents)
     for chunk in client.models.generate_content_stream(
         model=model,
         contents=contents or [],
